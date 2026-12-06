@@ -7,6 +7,15 @@ const API = "https://generativelanguage.googleapis.com/v1beta/models";
 export type Part = { text?: string; thoughtSignature?: string };
 export type Content = { role: "user" | "model"; parts: Part[] };
 
+export type Usage = { input: number; cached: number; output: number };
+
+// Gemini 4 Neon list prices in USD per million tokens. Thinking tokens bill as output.
+const PRICE = { input: 3, cached: 0.15, output: 15 };
+
+export function costOf(u: Usage): number {
+	return ((u.input - u.cached) * PRICE.input + u.cached * PRICE.cached + u.output * PRICE.output) / 1e6;
+}
+
 export class GeminiError extends Error {
 	constructor(
 		message: string,
@@ -29,7 +38,11 @@ async function errorOf(res: Response): Promise<GeminiError> {
 
 /** Checks that the key works and can see the model. Costs no tokens. */
 export async function checkKey(key: string): Promise<void> {
-	const res = await fetch(`${API}/${MODEL}`, { headers: { "x-goog-api-key": key } });
+	const res = await fetch(`${API}/${MODEL}`, {
+		headers: { "x-goog-api-key": key },
+		referrerPolicy: "strict-origin",
+		credentials: "omit",
+	});
 	if (!res.ok) throw await errorOf(res);
 }
 
@@ -40,7 +53,7 @@ export async function streamReply(
 	contents: Content[],
 	onText: (text: string) => void,
 	signal: AbortSignal,
-): Promise<Content> {
+): Promise<{ reply: Content; usage: Usage }> {
 	const res = await fetch(`${API}/${MODEL}:streamGenerateContent?alt=sse`, {
 		method: "POST",
 		headers: { "content-type": "application/json", "x-goog-api-key": key },
@@ -50,12 +63,15 @@ export async function streamReply(
 			generationConfig: { thinkingConfig: { thinkingLevel: "high" } },
 		}),
 		signal,
+		referrerPolicy: "strict-origin",
+		credentials: "omit",
 	});
 	if (!res.ok || !res.body) throw await errorOf(res);
 
 	let text = "";
 	let signature: string | undefined;
 	let finish: string | undefined;
+	const usage: Usage = { input: 0, cached: 0, output: 0 };
 	let buffer = "";
 	const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
 	for (;;) {
@@ -81,6 +97,12 @@ export async function streamReply(
 				if (part.thoughtSignature) signature = part.thoughtSignature;
 			}
 			if (candidate?.finishReason) finish = candidate.finishReason;
+			const meta = chunk.usageMetadata;
+			if (meta) {
+				usage.input = meta.promptTokenCount ?? 0;
+				usage.cached = meta.cachedContentTokenCount ?? 0;
+				usage.output = (meta.candidatesTokenCount ?? 0) + (meta.thoughtsTokenCount ?? 0);
+			}
 			onText(text);
 		}
 	}
@@ -90,5 +112,5 @@ export async function streamReply(
 			502,
 		);
 	}
-	return { role: "model", parts: [signature ? { text, thoughtSignature: signature } : { text }] };
+	return { reply: { role: "model", parts: [signature ? { text, thoughtSignature: signature } : { text }] }, usage };
 }

@@ -942,3 +942,58 @@ select:focus-visible,
 		transition-duration: 0.01ms !important;
 	}
 }
+
+/* ---------- Key setup ---------- */
+
+.sheet details {
+	margin: 10px 0;
+	border: 1px solid var(--line);
+	border-radius: 14px;
+	padding: 10px 14px;
+	background: var(--bg);
+}
+
+.sheet summary {
+	cursor: pointer;
+	font-weight: 650;
+}
+
+.sheet details[open] summary {
+	margin-bottom: 8px;
+}
+
+.steps {
+	margin: 0 0 10px;
+	padding-left: 22px;
+	display: grid;
+	gap: 8px;
+	font-size: 15px;
+}
+
+.fineprint {
+	font-size: 14px;
+}
+
+.fineprint ul {
+	margin: 0;
+	padding-left: 20px;
+	display: grid;
+	gap: 6px;
+	color: var(--muted);
+}
+
+.spent {
+	font-size: 13px;
+	font-weight: 650;
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+	padding: 3px 9px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	cursor: help;
+}
+
+.sheet {
+	max-height: calc(100dvh - 28px);
+	overflow-y: auto;
+}

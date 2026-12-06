@@ -10,6 +10,8 @@ export type Course = {
 	progress: number;
 	map: SkillMap | null;
 	contents: Content[];
+	/** Estimated Gemini spend on this course, in USD. */
+	spent?: number;
 };
 
 export type CourseSummary = { id: string; topic: string; progress: number; updatedAt: number };
@@ -22,6 +24,8 @@ export type Profile = {
 	today: string;
 	answersToday: number;
 	goal: number;
+	/** Estimated Gemini spend per calendar month ("2026-12"), in USD. */
+	spend?: Record<string, number>;
 };
 
 export const freshProfile = (): Profile => ({
@@ -52,6 +56,13 @@ export function settle(p: Profile, now = new Date()): Profile {
 	if (next.lastDay && next.lastDay !== today && next.lastDay !== yesterday) next.streak = 0;
 	return next;
 }
+
+export function addSpend(p: Profile, usd: number, now = new Date()): void {
+	const month = dayOf(now).slice(0, 7);
+	p.spend = { [month]: (p.spend?.[month] ?? 0) + usd };
+}
+
+export const monthSpend = (p: Profile, now = new Date()) => p.spend?.[dayOf(now).slice(0, 7)] ?? 0;
 
 /** Records one answered question. */
 export function recordAnswer(p: Profile, now = new Date()): Profile {

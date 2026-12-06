@@ -1,12 +1,14 @@
 import "./style.css";
 import TUTOR_PROMPT from "./tutor-prompt.md?raw";
-import { checkKey, GeminiError, streamReply, type Content } from "./gemini.ts";
+import { checkKey, costOf, GeminiError, streamReply, type Content } from "./gemini.ts";
 import { keyStore } from "./key.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { levelUps, parseSkillMap, progressOf, visibleText, type SkillMap } from "./skillmap.ts";
 import {
+	addSpend,
 	api,
 	freshProfile,
+	monthSpend,
 	recordAnswer,
 	settle,
 	type Course,
@@ -322,6 +324,10 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 	);
 
 	const c = course;
+	const spentLabel = el("span", {
+		class: "spent",
+		title: "Estimated Gemini cost of this course, billed to your key (your AI Pro or Ultra credits first)",
+	}, money(c.spent ?? 0));
 	const drawMap = () => renderMap(mapPanel, c);
 	const autosize = () => {
 		box.style.height = "auto";
@@ -346,6 +352,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 				{ class: "course-head" },
 				el("a", { class: "back", href: "/", onclick: nav("/"), ariaLabel: "All courses" }, "←"),
 				el("h1", {}, c.topic),
+				spentLabel,
 				el(
 					"button",
 					{ class: "icon", title: "Delete course", ariaLabel: "Delete course", onclick: () => removeCourse(c) },
@@ -390,7 +397,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 		scrollDown(thread);
 		abort = new AbortController();
 		try {
-			const reply = await streamReply(
+			const { reply, usage } = await streamReply(
 				key,
 				systemFor(c),
 				historyFor(c),
@@ -404,6 +411,10 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 				abort.signal,
 			);
 			c.contents.push(reply);
+			const usd = costOf(usage);
+			c.spent = (c.spent ?? 0) + usd;
+			addSpend(profile, usd);
+			spentLabel.textContent = money(c.spent);
 			const map = parseSkillMap(reply.parts[0].text ?? "");
 			if (map) {
 				for (const up of levelUps(c.map, map)) {
@@ -449,6 +460,11 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 	}
 
 	if (fresh || c.contents.at(-1)?.role === "user") await turn();
+}
+
+function money(usd: number): string {
+	if (usd < 0.995) return `${Math.max(0, Math.round(usd * 100))}¢`;
+	return `$${usd.toFixed(2)}`;
 }
 
 function bubble(msg: Content): HTMLElement {
@@ -602,35 +618,110 @@ function confirmDialog(text: string, action: string): Promise<boolean> {
 	});
 }
 
+const AI_STUDIO = "https://aistudio.google.com";
+
+function link(href: string, text: string): HTMLAnchorElement {
+	return el("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
+}
+
+function creditSteps(): HTMLElement {
+	return el(
+		"ol",
+		{ class: "steps" },
+		el(
+			"li",
+			{},
+			"Open ",
+			link(AI_STUDIO, "Google AI Studio"),
+			" with the Google account that pays for AI Pro or Ultra, and click ",
+			el("strong", {}, "Claim monthly credits"),
+			" in the left menu.",
+		),
+		el(
+			"li",
+			{},
+			"Keep the ",
+			el("strong", {}, "Default Gemini Project"),
+			", click ",
+			el("strong", {}, "Set up billing"),
+			" and buy the $5 minimum. Your credits are spent before that $5, but it has to stay above $0 or the credits pause.",
+		),
+		el(
+			"li",
+			{},
+			"Click ",
+			el("strong", {}, "Redeem and Continue"),
+			" with ",
+			el("strong", {}, "Auto-apply future credits"),
+			" left on, so each month's grant lands by itself: $10 on Pro, $40 or $100 on Ultra.",
+		),
+		el(
+			"li",
+			{},
+			"Open ",
+			link(`${AI_STUDIO}/api-keys`, "API keys"),
+			", copy the key of that project and paste it below.",
+		),
+	);
+}
+
+function keySafety(): HTMLElement {
+	return el(
+		"details",
+		{ class: "fineprint" },
+		el("summary", {}, "How your key is kept"),
+		el(
+			"ul",
+			{},
+			el("li", {}, "It is stored in this browser for this site only, and sent only to Google. This site's server never receives it."),
+			el("li", {}, "The page loads no outside scripts, and the browser refuses to run any injected HTML or script."),
+			el("li", {}, "Untick “Remember on this device” on a shared computer: the key is then forgotten when the tab closes."),
+			el(
+				"li",
+				{},
+				"Cap the damage if it ever leaks: set a ",
+				link(`${AI_STUDIO}/spend`, "monthly spend cap"),
+				", and in Google Cloud restrict the key to the Generative Language API and the website learn.ferdousbhai.com.",
+			),
+		),
+	);
+}
+
 function askForKey(): Promise<boolean> {
 	return new Promise((resolve) => {
+		const had = keyStore.hint();
 		const input = el("input", {
 			type: "password",
 			class: "topic",
-			placeholder: "Paste your Gemini API key",
+			placeholder: had ? `Saved key ending in ${had}. Paste a new one to replace it` : "Paste your Gemini API key",
 			autocomplete: "off",
 			spellcheck: false,
-			value: keyStore.get() ?? "",
 		});
-		const remember = el("input", { type: "checkbox", id: "remember", checked: true });
+		input.setAttribute("autocapitalize", "off");
+		const remember = el("input", { type: "checkbox", id: "remember", checked: had ? keyStore.remembered() : true });
 		const status = el("p", { class: "muted status" });
 		const saveBtn = el("button", { class: "go" }, "Save key");
 		const d = dialog(
-			el("h2", {}, "Bring your own Gemini key"),
+			el("h2", {}, "Use your Google AI credits"),
 			el(
 				"p",
 				{},
-				"The tutor runs on Google's Gemini 4 Neon, billed to your key. Get one at ",
-				el("a", { href: "https://aistudio.google.com/apikey", target: "_blank", rel: "noopener" }, "Google AI Studio"),
-				". The model needs billing on the key's project; Google AI Pro and Ultra include monthly credits you can claim in AI Studio.",
+				"The tutor runs on Gemini 4 Neon with your own Gemini API key. Google AI Pro and Ultra include monthly API credits that pay for it. A few cents a turn, so $100 a month covers thousands of questions.",
+			),
+			el(
+				"details",
+				{ class: "how", open: !had },
+				el("summary", {}, "Point your AI Pro or Ultra credits at this app (2 minutes)"),
+				creditSteps(),
+				el(
+					"p",
+					{ class: "muted" },
+					"Credits go to the main subscriber of a personal Google account; family members and Workspace accounts don't get them. Already have a key with billing? Paste it below.",
+				),
 			),
 			input,
 			el("label", { class: "mastery", htmlFor: "remember" }, remember, "Remember on this device"),
-			el(
-				"p",
-				{ class: "muted" },
-				"The key stays in this browser and goes only to Google. This site's server never sees it.",
-			),
+			keySafety(),
 			status,
 			el(
 				"div",
@@ -640,14 +731,22 @@ function askForKey(): Promise<boolean> {
 			),
 		);
 		const go = async () => {
-			const key = input.value.trim();
-			if (!key) return;
+			const key = input.value.replace(/\s+/g, "");
+			if (!key) {
+				if (had) {
+					keyStore.set(keyStore.get()!, remember.checked);
+					d.close("yes");
+				}
+				return;
+			}
 			saveBtn.disabled = true;
-			status.textContent = "Checking the key…";
+			status.textContent = "Checking the key with Google…";
 			try {
 				await checkKey(key);
 				keyStore.set(key, remember.checked);
+				input.value = "";
 				d.close("yes");
+				toast("Key saved. Gemini usage now draws on your credits.");
 			} catch (e) {
 				status.textContent = e instanceof GeminiError ? `Google says: ${e.message}` : "Could not reach Google.";
 				saveBtn.disabled = false;
@@ -657,8 +756,11 @@ function askForKey(): Promise<boolean> {
 		input.addEventListener("keydown", (e) => {
 			if (e.key === "Enter") go();
 		});
-		d.addEventListener("close", () => resolve(d.returnValue === "yes"));
-		input.focus();
+		d.addEventListener("close", () => {
+			input.value = "";
+			resolve(d.returnValue === "yes");
+		});
+		if (matchMedia("(pointer: fine)").matches) input.focus();
 	});
 }
 
@@ -674,7 +776,21 @@ function openSettings(): void {
 		el("h2", {}, "Settings"),
 		el("label", { class: "field" }, "Daily goal", goal),
 		el("h3", {}, "Gemini key"),
-		el("p", { class: "muted" }, has ? "A key is saved in this browser." : "No key saved yet."),
+		el(
+			"p",
+			{ class: "muted" },
+			has
+				? `Key ending in ${keyStore.hint()}, ${keyStore.remembered() ? "remembered on this device" : "kept until this tab closes"}.`
+				: "No key saved yet.",
+		),
+		el(
+			"p",
+			{ class: "muted" },
+			`About ${money(monthSpend(profile))} of Gemini usage this month from this browser. `,
+			link(`${AI_STUDIO}/billing`, "Credits left"),
+			" · ",
+			link(`${AI_STUDIO}/spend`, "Spend cap"),
+		),
 		el(
 			"div",
 			{ class: "actions left" },

@@ -41,3 +41,10 @@ it("counts a streak across days and breaks it after a gap", () => {
 	expect(settle(p, new Date(2026, 11, 4)).streak).toBe(0);
 	expect(p.best).toBe(2);
 });
+
+it("prices a turn at Gemini 4 Neon list prices", async () => {
+	const { costOf } = await import("../src/client/gemini.ts");
+	// 1,320 prompt tokens, 750 output+thinking tokens: the first turn measured on the real model.
+	expect(costOf({ input: 1320, cached: 0, output: 750 })).toBeCloseTo(0.01521, 5);
+	expect(costOf({ input: 10_000, cached: 8_000, output: 0 })).toBeCloseTo(0.0072, 5);
+});

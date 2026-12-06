@@ -20,14 +20,37 @@ keep you coming back.
   HttpOnly cookie. No accounts. Settings has "Delete all my progress".
 - **Hosting**: a Cloudflare Worker with static assets. Only `/api/*` runs the Worker.
 
-## Getting a key
+## Paying with Google AI Pro or Ultra credits
 
-Create one at https://aistudio.google.com/apikey. Gemini 4 Neon is on the paid tier, so
-the key's project needs billing. Google AI Pro and Ultra subscribers get monthly Google
-Cloud credits they can claim in AI Studio and spend on the Gemini API.
+Google AI Pro and Ultra include monthly Google Cloud credits for the Gemini API ($10 on
+Pro, $40 or $100 on Ultra, each grant valid 12 months). The key dialog walks through it:
 
-To limit what a leaked key could do, restrict it in Google Cloud Console to the Generative
-Language API and to the website `https://learn.ferdousbhai.com/*`.
+1. In [Google AI Studio](https://aistudio.google.com), signed in as the main subscriber,
+   click **Claim monthly credits**.
+2. Keep the **Default Gemini Project**, click **Set up billing** and buy the $5 Prepay
+   minimum. Credits are spent first, but the paid balance must stay above $0 or they pause.
+3. **Redeem and Continue** with **Auto-apply future credits** on.
+4. Copy that project's key from [API keys](https://aistudio.google.com/api-keys) into the app.
+
+Family plan members, Google AI Plus and Workspace accounts don't receive these credits.
+The app shows an estimated cost per course and per month (list prices: $3 per million
+input tokens, $0.15 cached, $15 output including thinking); AI Studio's
+[billing page](https://aistudio.google.com/billing) has the real balance.
+
+## Keeping the key safe
+
+- Stored in `localStorage` (or `sessionStorage` when "Remember on this device" is off) for
+  this origin only; read by `src/client/gemini.ts` and sent only to Google, with
+  `credentials: "omit"` and only the site's origin as Referer.
+- No third-party or runtime npm code ships to the page. The CSP allows scripts from this
+  origin only, network calls to this origin and Google only, and enforces Trusted Types,
+  so the browser refuses any HTML or script injection sink. Model text is built into DOM
+  nodes, never parsed as HTML.
+- The key is never prefilled into a form or shown; the app shows its last four characters.
+- What it cannot protect against: a malicious browser extension, or someone using the same
+  unlocked browser. Limit the blast radius with an AI Studio
+  [monthly spend cap](https://aistudio.google.com/spend), and in Google Cloud restrict the
+  key to the Generative Language API and the website `https://learn.ferdousbhai.com/*`.
 
 ## Develop
 
