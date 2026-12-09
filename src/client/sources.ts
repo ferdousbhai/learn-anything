@@ -5,16 +5,14 @@
 export type SourceStatus = "unread" | "read" | "failed";
 export type Source = { url: string; status: SourceStatus; by: "tutor" | "learner" };
 
-/** URL context reads at most 20 URLs a request. */
+/** Google's limit: URL context reads at most 20 URLs a request, and every source is sent each turn. */
 export const MAX_SOURCES = 20;
-/** How many the tutor may propose at once. */
-const MAX_PROPOSED = 5;
 
 const BLOCK = /```sources\s*\n([\s\S]*?)```/g;
 
 /** An http(s) URL as it will be compared and sent, or null. */
 export function cleanUrl(raw: unknown): string | null {
-	if (typeof raw !== "string" || raw.length > 2000) return null;
+	if (typeof raw !== "string") return null;
 	try {
 		const url = new URL(raw.trim());
 		if (url.protocol !== "https:" && url.protocol !== "http:") return null;
@@ -39,7 +37,7 @@ export function parseSources(text: string): string[] {
 			// A malformed block proposes nothing.
 		}
 	}
-	return found.slice(0, MAX_PROPOSED);
+	return found;
 }
 
 /** The list with new URLs added, unread, up to the limit; one already there stays as it is. */

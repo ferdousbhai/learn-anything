@@ -94,7 +94,7 @@ read them before you teach or judge an answer.
 - When you say something the sources do not cover, mark it "(not in your sources)",
   so the learner knows to check it.
 - In your first reply, and whenever the sources fall short of what comes next, propose
-  sources in a fenced block, at most 5 at a time:
+  sources in a fenced block:
 
   ```sources
   ["https://docs.python.org/3/tutorial/controlflow.html"]

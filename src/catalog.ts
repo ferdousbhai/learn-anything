@@ -5,9 +5,10 @@ import { DurableObject } from "cloudflare:workers";
 // replies. The same topic is one entry, with a count of the learners who took it. The owner removes an entry for
 // good; removed topics are not listed again.
 
+// The page's own bounds: a skill map holds at most 20 skills of 60 characters (skillmap.ts), a topic 200 characters,
+// and URL context reads at most 20 sources (sources.ts).
 export const MAX_SKILLS = 20;
 export const MAX_SOURCES = 20;
-const MAX_LISTED = 60;
 
 export type Outline = { topic: string; skills: string[]; sources: string[] };
 export type Entry = Outline & { key: string; learners: number; updatedAt: number };
@@ -27,14 +28,14 @@ export async function keyOf(topic: string): Promise<string> {
 export function cleanOutline(raw: unknown): Outline | null {
 	const o = raw as Partial<Record<keyof Outline, unknown>> | null;
 	if (!o || typeof o.topic !== "string") return null;
-	const topic = o.topic.replace(/\s+/g, " ").trim().slice(0, 120);
+	const topic = o.topic.replace(/\s+/g, " ").trim().slice(0, 200);
 	if (!topic) return null;
 	const skills = (Array.isArray(o.skills) ? o.skills : [])
 		.filter((s): s is string => typeof s === "string" && s.trim() !== "")
 		.map((s) => s.trim().slice(0, 60))
 		.slice(0, MAX_SKILLS);
 	const sources = (Array.isArray(o.sources) ? o.sources : [])
-		.filter((s): s is string => typeof s === "string" && s.length <= 2000 && /^https?:\/\//.test(s))
+		.filter((s): s is string => typeof s === "string" && /^https?:\/\//.test(s))
 		.slice(0, MAX_SOURCES);
 	return skills.length ? { topic, skills, sources } : null;
 }
@@ -98,12 +99,12 @@ export class Catalog extends DurableObject {
 
 	/** The entries whose topic holds every word of `q`, most taken first. */
 	list(q: string): Entry[] {
-		const words = normalTopic(q).split(" ").filter(Boolean).slice(0, 6);
+		const words = normalTopic(q).split(" ").filter(Boolean);
 		const where = words.map(() => "lower(topic) LIKE ? ESCAPE '\\'").join(" AND ") || "1";
 		const args = words.map((w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
 		return this.ctx.storage.sql
 			.exec<{ key: string; topic: string; skills: string; sources: string; learners: number; updated_at: number }>(
-				`SELECT * FROM entries WHERE ${where} ORDER BY learners DESC, updated_at DESC LIMIT ${MAX_LISTED}`,
+				`SELECT * FROM entries WHERE ${where} ORDER BY learners DESC, updated_at DESC`,
 				...args,
 			)
 			.toArray()

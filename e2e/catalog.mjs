@@ -38,7 +38,11 @@ const r = { posted: posted.map((t) => t.replace(/ \d+$/, "")) };
 await page.goto(BASE);
 await page.waitForSelector(".shared-card");
 await page.fill(".shared-head input.search", "chess openings");
-await page.waitForFunction(() => document.querySelectorAll(".shared-card").length >= 1);
+// Wait for the search to narrow the list: every card shown is a chess course.
+await page.waitForFunction(() => {
+	const names = [...document.querySelectorAll(".shared-card .course-name")].map((n) => n.textContent ?? "");
+	return names.length > 0 && names.every((n) => n.startsWith("Chess openings"));
+});
 r.listed = await page.$$eval(".shared-card .course-name", (n) => n.map((x) => x.textContent));
 r.noDiary = !r.listed.some((t) => t.includes("diary") || t.includes("neighbour"));
 await page.click(".shared-card");

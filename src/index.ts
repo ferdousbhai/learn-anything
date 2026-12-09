@@ -77,7 +77,7 @@ export default {
 		// The shared catalog: outlines only (catalog.ts). Anyone lists and reads it; a learner adds their course's
 		// outline; only the owner removes an entry.
 		if (path === "/api/catalog" && request.method === "GET")
-			return json({ entries: await catalog.list((url.searchParams.get("q") ?? "").slice(0, 120)) }, 200, extra);
+			return json({ entries: await catalog.list(url.searchParams.get("q") ?? "") }, 200, extra);
 		if (path === "/api/catalog" && request.method === "POST") {
 			const body = await readBody(request, MAX_OUTLINE_BYTES);
 			if (body === null) return json({ error: "too large" }, 413, extra);
