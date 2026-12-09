@@ -21,16 +21,14 @@ const COOKIE = "la_learner";
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+const JSON_HEADERS = {
+	"content-type": "application/json; charset=utf-8",
+	"cache-control": "no-store",
+	"x-content-type-options": "nosniff",
+};
+
 const json = (body: unknown, status = 200, headers: HeadersInit = {}) =>
-	new Response(JSON.stringify(body), {
-		status,
-		headers: {
-			"content-type": "application/json; charset=utf-8",
-			"cache-control": "no-store",
-			"x-content-type-options": "nosniff",
-			...headers,
-		},
-	});
+	new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...headers } });
 
 function learnerId(request: Request): string | null {
 	const match = request.headers.get("cookie")?.match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
@@ -147,7 +145,7 @@ export default {
 			if (request.method === "GET") {
 				const data = await learner.course(courseId);
 				return data
-					? new Response(data, { headers: { "content-type": "application/json", "cache-control": "no-store", ...extra } })
+					? new Response(data, { headers: { ...JSON_HEADERS, ...extra } })
 					: json({ error: "not found" }, 404, extra);
 			}
 			if (request.method === "DELETE") {

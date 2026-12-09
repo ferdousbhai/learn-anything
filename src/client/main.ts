@@ -509,8 +509,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 			const retry = el("button", { class: "chip small", onclick: () => turn() }, "Try again");
 			const note = el("div", { class: "msg error" }, explain(err), " ", retry);
 			thread.append(note);
-			if (err instanceof GeminiError && (err.status === 400 || err.status === 401 || err.status === 403))
-				keyHint(note);
+			if (keyRefused(err)) keyHint(note);
 		} finally {
 			busy = false;
 			send.disabled = false;
@@ -546,11 +545,14 @@ function historyFor(c: Course): Content[] {
 	return recent;
 }
 
+const keyRefused = (err: unknown): boolean =>
+	err instanceof GeminiError && (err.status === 400 || err.status === 401 || err.status === 403);
+
 function explain(err: unknown): string {
 	if (err instanceof GeminiError) {
 		if (err.status === 429)
 			return "Gemini says the key is out of quota. Gemini 4 Neon needs billing turned on for the key's project.";
-		if (err.status === 400 || err.status === 401 || err.status === 403) return `Gemini refused the key: ${err.message}`;
+		if (keyRefused(err)) return `Gemini refused the key: ${err.message}`;
 		return err.message;
 	}
 	return "Could not reach Gemini. Check your connection.";
