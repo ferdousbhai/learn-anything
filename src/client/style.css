@@ -104,13 +104,6 @@ select:focus-visible,
 	white-space: nowrap;
 }
 
-.brand .dot {
-	width: 14px;
-	height: 14px;
-	border-radius: 5px;
-	background: var(--accent);
-}
-
 .stats {
 	display: flex;
 	align-items: center;
@@ -189,15 +182,6 @@ select:focus-visible,
 }
 
 @media (max-width: 520px) {
-	.brand {
-		font-size: 0;
-		gap: 0;
-	}
-	.brand .dot {
-		width: 22px;
-		height: 22px;
-		border-radius: 7px;
-	}
 	.stat.xp {
 		display: none;
 	}
@@ -419,14 +403,6 @@ select:focus-visible,
 	border-radius: inherit;
 	background: linear-gradient(90deg, var(--accent), #ffb03a);
 	transition: width 0.8s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.foot {
-	max-width: 720px;
-	margin: 0 auto;
-	padding: 24px 20px 40px;
-	color: var(--muted);
-	font-size: 13px;
 }
 
 .loading {

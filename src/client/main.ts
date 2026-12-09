@@ -69,7 +69,7 @@ function header(): HTMLElement {
 	return el(
 		"header",
 		{ class: "bar" },
-		el("a", { class: "brand", href: "/", onclick: nav("/") }, el("span", { class: "dot" }), "Learn Anything"),
+		el("a", { class: "brand", href: "/", onclick: nav("/") }, "Learn Anything"),
 		el(
 			"div",
 			{ class: "stats" },
@@ -217,11 +217,6 @@ function showHome(): void {
 			{ class: "home" },
 			el("h1", {}, "What do you want to get good at?"),
 			el(
-				"p",
-				{ class: "lede" },
-				"A tutor that asks instead of lectures. It finds what you already know, then questions you until you can explain it back.",
-			),
-			el(
 				"div",
 				{ class: "ask" },
 				input,
@@ -235,24 +230,8 @@ function showHome(): void {
 			),
 			list,
 		),
-		footer(),
 	);
 	if (matchMedia("(pointer: fine)").matches) input.focus();
-}
-
-function footer(): HTMLElement {
-	return el(
-		"footer",
-		{ class: "foot" },
-		"Tutoring method: ",
-		el(
-			"a",
-			{ href: "https://github.com/janestreet/agent_skills", target: "_blank", rel: "noopener" },
-			"Jane Street's socratic-tutor skill",
-		),
-		" (MIT). Model: Gemini 4 Neon on your own key. ",
-		el("a", { href: "https://github.com/ferdousbhai/learn-anything", target: "_blank", rel: "noopener" }, "Source"),
-	);
 }
 
 function ago(t: number): string {
