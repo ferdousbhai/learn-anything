@@ -12,7 +12,7 @@ type ServerState = {
 	epoch: number;
 };
 
-export class SyncError extends Error {
+class SyncError extends Error {
 	constructor(
 		message: string,
 		readonly status: number,

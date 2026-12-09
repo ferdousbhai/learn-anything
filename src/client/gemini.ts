@@ -1,7 +1,7 @@
 // The browser talks to Google's Gemini API directly with the learner's own key.
 // The key is never sent to this site's server.
 
-export const MODEL = "gemini-4-neon";
+const MODEL = "gemini-4-neon";
 const API = "https://generativelanguage.googleapis.com/v1beta/models";
 
 export type Part = { text?: string; thoughtSignature?: string };

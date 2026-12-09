@@ -2,10 +2,10 @@ import { DurableObject } from "cloudflare:workers";
 
 // A course is opaque JSON written by the page; the Worker only bounds its size.
 export const MAX_COURSE_BYTES = 1_500_000;
-export const MAX_COURSES = 200;
+const MAX_COURSES = 200;
 export const MAX_PROFILE_BYTES = 50_000;
 
-export type CourseSummary = {
+type CourseSummary = {
 	id: string;
 	topic: string;
 	progress: number;

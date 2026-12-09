@@ -42,8 +42,6 @@ const SUGGESTIONS = [
 // Long courses send only the recent turns; the saved skill map carries the rest.
 const HISTORY_LIMIT = 40;
 
-const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
-
 function el<K extends keyof HTMLElementTagNameMap>(
 	tag: K,
 	props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {},
@@ -57,7 +55,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 	return node;
 }
 
-const app = $("#app");
+const app = document.getElementById("app")!;
 let profile: Profile = freshProfile();
 let courses: CourseSummary[] = [];
 let loaded = false;
@@ -402,7 +400,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 		if (n === 0) return;
 		thread.append(bubble(msg));
 	});
-	scrollDown(thread);
+	scrollDown();
 
 	let busy = false;
 	async function submit(text: string): Promise<void> {
@@ -437,7 +435,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 			"You're offline. Your answer is saved and goes to the tutor when you reconnect.",
 		);
 		thread.append(waiting);
-		scrollDown(thread);
+		scrollDown();
 		addEventListener(
 			"online",
 			() => {
@@ -461,7 +459,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 		send.disabled = true;
 		const live = el("div", { class: "msg tutor thinking" }, el("span", { class: "dots" }, "Thinking"));
 		thread.append(live);
-		scrollDown(thread);
+		scrollDown();
 		abort = new AbortController();
 		try {
 			const { reply, usage, read } = await streamReply(
@@ -473,7 +471,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 					if (!shown) return;
 					live.className = "msg tutor";
 					live.replaceChildren(renderMarkdown(shown));
-					scrollDown(thread, true);
+					scrollDown(true);
 				},
 				abort.signal,
 			);
@@ -562,11 +560,10 @@ function keyHint(note: HTMLElement): void {
 	note.append(" ", el("button", { class: "chip small", onclick: () => askForKey() }, "Change key"));
 }
 
-function scrollDown(thread: HTMLElement, onlyIfNear = false): void {
+function scrollDown(onlyIfNear = false): void {
 	const doc = document.scrollingElement ?? document.documentElement;
 	if (onlyIfNear && doc.scrollHeight - doc.scrollTop - innerHeight > 240) return;
 	requestAnimationFrame(() => doc.scrollTo({ top: doc.scrollHeight }));
-	void thread;
 }
 
 function renderMap(panel: HTMLElement, c: Course): void {

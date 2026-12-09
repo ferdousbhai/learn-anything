@@ -46,10 +46,9 @@ export const local = {
 		return (await run<Meta | undefined>("meta", "readonly", (s) => s.get("meta"))) ?? {};
 	},
 	/** Read-modify-write of the meta record. */
-	async updateMeta(fn: (m: Meta) => void): Promise<Meta> {
+	async updateMeta(fn: (m: Meta) => void): Promise<void> {
 		const m = await local.meta();
 		fn(m);
 		await run("meta", "readwrite", (s) => s.put(m, "meta"));
-		return m;
 	},
 };
