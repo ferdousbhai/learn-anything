@@ -2,6 +2,8 @@
 import { chromium } from "playwright";
 
 export const BASE = process.env.BASE ?? process.argv[2] ?? "http://127.0.0.1:8789";
+/** Whether the checks run against a local server, whose catalog they may write to. */
+export const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(BASE);
 
 export function launch() {
 	// Headless only: these checks never open a window.
@@ -26,6 +28,18 @@ export function fakeGemini(replies, seen = { calls: 0, bodies: [], keys: [], ref
 			if (h["cookie"]) seen.cookies.push(h["cookie"]);
 			if (req.method() === "GET")
 				return route.fulfill({ status: 200, contentType: "application/json", body: '{"name":"models/gemini-4-neon"}' });
+			// The catalog's topic check: one plain generateContent call, answered yes unless the topic says "private".
+			if (!req.url().includes(":streamGenerateContent")) {
+				const asked = JSON.stringify(req.postDataJSON());
+				seen.checks = (seen.checks ?? 0) + 1;
+				// Never yes against a deployed site: a check must not put test courses in its real catalog.
+				const listable = LOCAL && !asked.includes("Private");
+				return route.fulfill({
+					status: 200,
+					contentType: "application/json",
+					body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ listable }) }] } }], usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 5 } }),
+				});
+			}
 			seen.bodies.push(req.postDataJSON());
 			const text = replies(seen.calls++);
 			const half = Math.floor(text.length / 2);

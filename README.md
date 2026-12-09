@@ -13,6 +13,15 @@ keep you coming back.
   [`src/client/tutor-prompt.md`](src/client/tutor-prompt.md), adapted from Jane Street's
   [`socratic-tutor`](https://github.com/janestreet/agent_skills) skill (MIT, see
   [NOTICE.md](NOTICE.md)).
+- **Sources, not memory**: each course keeps up to 20 sources (official docs, open
+  textbooks). The tutor proposes them and the learner edits the list; every request turns
+  on Gemini's URL context tool, so the tutor reads them each turn, cites them inline, and
+  marks what they do not cover as "(not in your sources)".
+- **Shared courses**: a new course's outline (its topic, its skills' names and the sources
+  the tutor could read, never what anyone wrote) joins a catalog on the home page that
+  anyone can search and start from. "Keep private" keeps a course out. Gemini checks each
+  topic on the learner's key before it is listed, and the owner removes entries at
+  `/admin` with the `ADMIN_TOKEN` secret.
 - **Your key, your browser**: learners bring their own Gemini API key. It is kept in the
   browser (localStorage, or sessionStorage if "Remember on this device" is off) and sent
   only to `generativelanguage.googleapis.com`. The Worker never receives it.

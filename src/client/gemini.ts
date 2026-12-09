@@ -46,6 +46,45 @@ export async function checkKey(key: string): Promise<void> {
 	if (!res.ok) throw await errorOf(res);
 }
 
+/** Whether a course's topic and skills may be listed in the public catalog: Gemini's judgement, on the learner's
+ * own key, before anything is shared. Anything but a clear yes is a no. */
+export async function checkTopic(key: string, topic: string, skills: string[]): Promise<{ ok: boolean; usage: Usage }> {
+	const prompt = `A learning site lists the courses its learners take in a public catalog, so that anyone can take them too. Can this course be listed?
+
+Answer no if the topic or a skill names a private person, holds personal details (anyone's health, legal or money matters, contact details, workplace or school), is sexual, hateful or harassing, or teaches serious harm. Answer yes for an ordinary subject anyone might learn.
+
+Topic: ${JSON.stringify(topic)}
+Skills: ${JSON.stringify(skills)}`;
+	const res = await fetch(`${API}/${MODEL}:generateContent`, {
+		method: "POST",
+		headers: { "content-type": "application/json", "x-goog-api-key": key },
+		body: JSON.stringify({
+			contents: [{ role: "user", parts: [{ text: prompt }] }],
+			generationConfig: {
+				thinkingConfig: { thinkingLevel: "low" },
+				responseMimeType: "application/json",
+				responseSchema: { type: "OBJECT", properties: { listable: { type: "BOOLEAN" } }, required: ["listable"] },
+			},
+		}),
+		referrerPolicy: "strict-origin",
+		credentials: "omit",
+	});
+	if (!res.ok) throw await errorOf(res);
+	const body = await res.json();
+	const meta = body.usageMetadata ?? {};
+	const usage = {
+		input: meta.promptTokenCount ?? 0,
+		cached: meta.cachedContentTokenCount ?? 0,
+		output: (meta.candidatesTokenCount ?? 0) + (meta.thoughtsTokenCount ?? 0),
+	};
+	const text = (body.candidates?.[0]?.content?.parts ?? []).map((p: Part) => p.text ?? "").join("");
+	try {
+		return { ok: JSON.parse(text).listable === true, usage };
+	} catch {
+		return { ok: false, usage };
+	}
+}
+
 /** A message's whole text, across its parts. */
 export function textOf(msg: Content): string {
 	return msg.parts.map((p) => p.text ?? "").join("");

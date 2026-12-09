@@ -1,6 +1,19 @@
+import { Catalog, cleanOutline, keyOf } from "./catalog.ts";
 import { Learner, MAX_COURSE_BYTES, MAX_PROFILE_BYTES } from "./learner.ts";
 
-export { Learner };
+export { Catalog, Learner };
+
+const MAX_OUTLINE_BYTES = 20_000;
+const KEY = /^[0-9a-f]{16}$/;
+
+/** Whether the request carries the owner's admin token (the ADMIN_TOKEN secret), compared in constant time. */
+function isOwner(request: Request, env: Env): boolean {
+	const token = env.ADMIN_TOKEN;
+	const given = request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+	if (!token || !given) return false;
+	const [a, b] = [new TextEncoder().encode(given), new TextEncoder().encode(token)];
+	return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
+}
 
 // Learners are anonymous: a random id in an HttpOnly cookie names their Durable Object.
 // The Gemini API key never reaches this Worker; the page talks to Google directly.
@@ -58,6 +71,40 @@ export default {
 
 		const learner = ctx.exports.Learner.getByName(id);
 		const path = url.pathname;
+		const catalog = ctx.exports.Catalog.getByName("catalog");
+		const entryMatch = path.match(/^\/api\/catalog\/([0-9a-f]+)$/);
+
+		// The shared catalog: outlines only (catalog.ts). Anyone lists and reads it; a learner adds their course's
+		// outline; only the owner removes an entry.
+		if (path === "/api/catalog" && request.method === "GET")
+			return json({ entries: await catalog.list((url.searchParams.get("q") ?? "").slice(0, 120)) }, 200, extra);
+		if (path === "/api/catalog" && request.method === "POST") {
+			const body = await readBody(request, MAX_OUTLINE_BYTES);
+			if (body === null) return json({ error: "too large" }, 413, extra);
+			let outline;
+			try {
+				outline = cleanOutline(JSON.parse(body));
+			} catch {
+				return json({ error: "bad JSON" }, 400, extra);
+			}
+			if (!outline) return json({ error: "bad outline" }, 400, extra);
+			const key = await keyOf(outline.topic);
+			const result = await catalog.publish(key, id, outline);
+			return result === "ok" ? json({ ok: true, key }, 200, extra) : json({ error: "removed" }, 410, extra);
+		}
+		if (entryMatch && KEY.test(entryMatch[1])) {
+			if (request.method === "GET") {
+				const entry = await catalog.get(entryMatch[1]);
+				return entry ? json(entry, 200, extra) : json({ error: "not found" }, 404, extra);
+			}
+			if (request.method === "DELETE") {
+				if (!isOwner(request, env)) return json({ error: "not allowed" }, 403, extra);
+				await catalog.remove(entryMatch[1]);
+				return json({ ok: true }, 200, extra);
+			}
+		}
+		if (path === "/api/admin" && request.method === "GET")
+			return isOwner(request, env) ? json({ ok: true }, 200, extra) : json({ error: "not allowed" }, 403, extra);
 		const courseMatch = path.match(/^\/api\/courses\/([A-Za-z0-9_-]{8,64})$/);
 
 		// The page keeps its learner id beside its local copy, so a browser whose cookies were

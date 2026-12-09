@@ -124,3 +124,35 @@ it("rejects anything but a real progress code", async () => {
 		expect(res.status).toBe(400);
 	}
 });
+
+it("shares an outline, merges a topic's learners, and lets only the owner remove it", async () => {
+	const [one, two] = [await newLearner(), await newLearner()];
+	const outline = { topic: "Linear Algebra", skills: ["Vectors", "Matrices"], sources: ["https://example.org/la", "javascript:x"], contents: ["never kept"] };
+	const first = await write(one, "/api/catalog", "POST", outline);
+	expect(first.status).toBe(200);
+	const { key } = await first.json<{ key: string }>();
+	// The same topic in other words is the same entry: a second learner counts once, however often they share it.
+	for (let i = 0; i < 2; i++)
+		expect((await write(two, "/api/catalog", "POST", { topic: "linear  algebra.", skills: ["Vectors", "Eigenvalues"], sources: ["https://example.org/eig"] })).status).toBe(200);
+	const listed = await (await SELF.fetch(`${origin}/api/catalog?q=algebra`)).json<{ entries: Record<string, unknown>[] }>();
+	expect(listed.entries).toHaveLength(1);
+	expect(listed.entries[0]).toMatchObject({
+		key,
+		topic: "Linear Algebra",
+		skills: ["Vectors", "Eigenvalues"],
+		sources: ["https://example.org/la", "https://example.org/eig"],
+		learners: 2,
+	});
+	expect(JSON.stringify(listed)).not.toContain("never kept");
+	expect((await (await SELF.fetch(`${origin}/api/catalog?q=biology`)).json<{ entries: unknown[] }>()).entries).toEqual([]);
+
+	// Only the owner's token removes it, and a removed topic is not listed again.
+	expect((await write(one, `/api/catalog/${key}`, "DELETE")).status).toBe(403);
+	const asOwner = (method: string, path: string) =>
+		SELF.fetch(`${origin}${path}`, { method, headers: { cookie: one, origin, authorization: "Bearer test-admin-token" } });
+	expect((await asOwner("GET", "/api/admin")).status).toBe(200);
+	expect((await asOwner("DELETE", `/api/catalog/${key}`)).status).toBe(200);
+	expect((await SELF.fetch(`${origin}/api/catalog/${key}`)).status).toBe(404);
+	expect((await write(two, "/api/catalog", "POST", outline)).status).toBe(410);
+	expect((await write(one, "/api/catalog", "POST", { topic: "Empty", skills: [] })).status).toBe(400);
+});

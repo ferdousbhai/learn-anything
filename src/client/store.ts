@@ -15,6 +15,11 @@ export type Course = {
 	spent?: number;
 	/** What the tutor teaches from (sources.ts); absent on a course made before there were any. */
 	sources?: Source[];
+	/** Whether its outline goes to the shared catalog: "pending" until Gemini has checked the topic, then "shared" or
+	 * "declined"; "private" when the learner kept it out. Absent on a course made before the catalog: never shared. */
+	share?: "pending" | "shared" | "declined" | "private";
+	/** The outline last sent to the catalog, so an unchanged one is not sent again. */
+	sharedAs?: string;
 };
 
 export type CourseSummary = { id: string; topic: string; progress: number; updatedAt: number };

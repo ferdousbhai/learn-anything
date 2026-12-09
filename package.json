@@ -10,7 +10,7 @@
 		"typecheck": "cf workers types && tsc --noEmit -p . && tsc --noEmit -p tsconfig.client.json",
 		"check": "pnpm typecheck && pnpm test",
 		"lint:prose": "node ~/github.com/ferdousbhai/slop-detector/bin/slop-detector.js",
-		"e2e": "node e2e/tutor.mjs && node e2e/offline.mjs"
+		"e2e": "node e2e/tutor.mjs && node e2e/catalog.mjs && node e2e/offline.mjs"
 	},
 	"devDependencies": {
 		"@cloudflare/vite-plugin": "^2.0.0-rc.0",

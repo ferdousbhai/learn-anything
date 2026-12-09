@@ -1,5 +1,5 @@
 // Start a course, answer twice, level up, reload; check the key only ever goes to Google.
-import { BASE, check, fakeGemini, launch, skillmap, sources } from "./lib.mjs";
+import { BASE, check, fakeGemini, LOCAL, launch, skillmap, sources } from "./lib.mjs";
 
 const KEY = "AIzaFAKEKEY123";
 const skills = (lv) => [
@@ -65,6 +65,11 @@ r.urlContextOn = gemini.seen.bodies.every((b) => JSON.stringify(b.tools) === '[{
 const systemOf = (n) => gemini.seen.bodies[n]?.systemInstruction?.parts?.[0]?.text ?? "";
 r.sourcesSent = [systemOf(0).includes("None yet"), systemOf(1).includes("- https://docs.python.org/"), systemOf(2).includes("broken.example")];
 r.sourceStates = await page.$$eval(".source-list li", (lis) => lis.map((li) => li.className));
+// The course went to the shared catalog as an outline: topic, skills and the sources read, nothing said.
+const listed = await (await fetch(`${BASE}/api/catalog?q=recursion`)).json();
+const entry = listed.entries.find((e) => e.topic === "Recursion");
+r.shared = entry ? { skills: entry.skills.length, sources: entry.sources, leaked: JSON.stringify(entry).includes("overflows") } : null;
+r.topicChecks = gemini.seen.checks ?? 0;
 r.errors = errors;
 await browser.close();
 
@@ -82,5 +87,9 @@ if (r.referers.some((x) => x !== `${new URL(BASE).origin}/`)) f.push(`Referer to
 if (!r.thoughtSignatureKept) f.push("thought signature not sent back");
 if (r.thinkingLevel !== "high") f.push("thinking level is not high");
 if (BASE.startsWith("https://") && r.trustedTypes !== "blocked") f.push("Trusted Types not enforced");
+if (LOCAL && (!r.shared || r.shared.skills !== 3 || r.shared.sources.join() !== "https://docs.python.org/3/tutorial/controlflow.html"))
+	f.push(`catalog entry: ${JSON.stringify(r.shared)}`);
+if (r.shared?.leaked) f.push("the conversation reached the catalog");
+if (LOCAL && r.topicChecks !== 1) f.push(`topic checked ${r.topicChecks} times, expected once`);
 if (errors.length) f.push(`page errors: ${errors}`);
 check(r, f);

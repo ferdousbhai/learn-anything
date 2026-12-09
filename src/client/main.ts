@@ -1,6 +1,7 @@
 import "./style.css";
 import TUTOR_PROMPT from "./tutor-prompt.md?raw";
-import { checkKey, costOf, GeminiError, streamReply, textOf, type Content } from "./gemini.ts";
+import * as catalog from "./catalog.ts";
+import { checkKey, checkTopic, costOf, GeminiError, streamReply, textOf, type Content } from "./gemini.ts";
 import { keyStore } from "./key.ts";
 import * as sync from "./sync.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -146,6 +147,7 @@ async function route(): Promise<void> {
 	}
 	const m = location.pathname.match(/^\/c\/([A-Za-z0-9_-]{8,64})$/);
 	if (m) await showCourse(m[1]);
+	else if (location.pathname === "/admin") showAdmin();
 	else showHome();
 }
 
@@ -176,9 +178,10 @@ function showHome(): void {
 		autocomplete: "off",
 	});
 	const mastery = el("input", { type: "checkbox", id: "mastery" });
+	const keepPrivate = el("input", { type: "checkbox", id: "private" });
 	const start = (topic: string) => {
 		topic = topic.trim();
-		if (topic) startCourse(topic, mastery.checked);
+		if (topic) startCourse(topic, mastery.checked, keepPrivate.checked);
 	};
 	input.addEventListener("keydown", (e) => {
 		if (e.key === "Enter") start(input.value);
@@ -211,6 +214,7 @@ function showHome(): void {
 			)
 		: null;
 
+	const shared = el("section", { class: "courses shared" });
 	app.replaceChildren(
 		header(),
 		el(
@@ -225,14 +229,22 @@ function showHome(): void {
 			),
 			el("label", { class: "mastery", htmlFor: "mastery" }, mastery, "Aim for full mastery (5/5)"),
 			el(
+				"label",
+				{ class: "mastery", htmlFor: "private", title: "Others can take a shared course: its topic, skills and sources, never what you write." },
+				keepPrivate,
+				"Keep private",
+			),
+			el(
 				"div",
 				{ class: "chips" },
 				...picks.map((t) => el("button", { class: "chip", onclick: () => start(t) }, t)),
 			),
 			list,
+			shared,
 		),
 	);
 	if (matchMedia("(pointer: fine)").matches) input.focus();
+	void drawShared(shared, "", (entry) => startCourse(entry.topic, mastery.checked, keepPrivate.checked, entry));
 }
 
 function ago(t: number): string {
@@ -250,7 +262,7 @@ function newId(): string {
 	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function startCourse(topic: string, mastery: boolean): Promise<void> {
+async function startCourse(topic: string, mastery: boolean, keepPrivate: boolean, from?: catalog.Entry): Promise<void> {
 	if (!keyStore.get() && !(await askForKey())) return;
 	const course: Course = {
 		id: newId(),
@@ -260,11 +272,18 @@ async function startCourse(topic: string, mastery: boolean): Promise<void> {
 		updatedAt: Date.now(),
 		progress: 0,
 		map: null,
-		sources: [],
+		sources: from ? addSources([], from.sources, "tutor") : [],
+		share: keepPrivate ? "private" : "pending",
 		contents: [
 			{
 				role: "user",
-				parts: [{ text: `Teach me: ${topic}${mastery ? "\n\nI want full mastery (5/5)." : ""}` }],
+				parts: [
+					{
+						text:
+							`Teach me: ${topic}${mastery ? "\n\nI want full mastery (5/5)." : ""}` +
+							(from ? `\n\nOther learners' course on this covered these skills: ${from.skills.join("; ")}. Start from them.` : ""),
+					},
+				],
 			},
 		],
 	};
@@ -483,6 +502,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 			live.replaceChildren(renderMarkdown(visibleText(said)));
 			c.updatedAt = Date.now();
 			save(c);
+			void share(c, key);
 		} catch (err) {
 			live.remove();
 			if ((err as Error).name === "AbortError") return;
@@ -588,6 +608,141 @@ function renderMap(panel: HTMLElement, c: Course): void {
 					),
 				),
 			),
+		),
+	);
+}
+
+/** Send a course's outline to the shared catalog, once Gemini has said its topic can be listed: on the first turn
+ * with a skill map, and again when the skills or the read sources change. A private course, and one made before the
+ * catalog, is never sent. */
+const sharing = new Set<string>();
+
+async function share(c: Course, key: string): Promise<void> {
+	const outline = catalog.outlineOf(c);
+	if (!outline || !navigator.onLine || sharing.has(c.id) || (c.share !== "pending" && c.share !== "shared")) return;
+	const as = JSON.stringify(outline);
+	if (c.share === "shared" && c.sharedAs === as) return;
+	// One at a time per course: a turn that ends while the topic is being checked leaves it to this one.
+	sharing.add(c.id);
+	try {
+		if (c.share === "pending") {
+			const { ok, usage } = await checkTopic(key, outline.topic, outline.skills);
+			c.spent = (c.spent ?? 0) + costOf(usage);
+			if (!ok) {
+				c.share = "declined";
+				save(c);
+				return;
+			}
+		}
+		const result = await catalog.publish(outline);
+		c.share = result === "ok" ? "shared" : "declined";
+		c.sharedAs = as;
+		save(c);
+	} catch {
+		// Not shared this time; the next turn tries again.
+	} finally {
+		sharing.delete(c.id);
+	}
+}
+
+/** The shared catalog on the home page: what others are learning, searchable; a pick starts that course. */
+async function drawShared(section: HTMLElement, q: string, pick: (entry: catalog.Entry) => void): Promise<void> {
+	let entries: catalog.Entry[];
+	try {
+		entries = await catalog.list(q);
+	} catch {
+		section.replaceChildren();
+		return;
+	}
+	if (!entries.length && !q) {
+		section.replaceChildren();
+		return;
+	}
+	let search = section.querySelector<HTMLInputElement>("input.search");
+	if (!search) {
+		search = el("input", { class: "search", type: "search", placeholder: "Search", ariaLabel: "Search what others are learning" });
+		let timer = 0;
+		const field = search;
+		field.addEventListener("input", () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => void drawShared(section, field.value, pick), 250);
+		});
+	}
+	section.replaceChildren(
+		el("div", { class: "shared-head" }, el("h2", {}, "What others are learning"), search),
+		...(entries.length
+			? entries.map((e) =>
+					el(
+						"button",
+						{ class: "course-card shared-card", onclick: () => pick(e) },
+						el("span", { class: "course-name" }, e.topic),
+						el(
+							"span",
+							{ class: "course-sub" },
+							`${e.skills.length} skills · ${e.sources.length} sources · ${e.learners} ${e.learners === 1 ? "learner" : "learners"}`,
+						),
+					),
+				)
+			: [el("p", { class: "muted" }, "Nothing matches.")]),
+	);
+}
+
+const ADMIN_KEY = "learn-anything.admin";
+
+/** The owner's view of the catalog, at /admin: with the admin token, each entry can be removed for good. */
+async function showAdmin(): Promise<void> {
+	document.title = "Catalog · Learn Anything";
+	const token = localStorage.getItem(ADMIN_KEY);
+	const main = el("main", { class: "home" }, el("h1", {}, "Catalog"));
+	app.replaceChildren(header(), main);
+	if (!token || !(await catalog.isOwner(token).catch(() => false))) {
+		const field = el("input", { class: "topic", type: "password", ariaLabel: "Admin token", placeholder: "Admin token", autocomplete: "off" });
+		const enter = async () => {
+			if (await catalog.isOwner(field.value.trim()).catch(() => false)) {
+				localStorage.setItem(ADMIN_KEY, field.value.trim());
+				void showAdmin();
+			} else {
+				field.setCustomValidity("That admin token is not right.");
+				field.reportValidity();
+			}
+		};
+		field.addEventListener("input", () => field.setCustomValidity(""));
+		field.addEventListener("keydown", (e) => e.key === "Enter" && void enter());
+		main.append(el("div", { class: "ask" }, field, el("button", { class: "go", onclick: () => void enter() }, "Open")));
+		return;
+	}
+	const entries = await catalog.list().catch(() => []);
+	main.append(
+		el("p", { class: "muted" }, `${entries.length} listed. A removed topic is not listed again.`),
+		...entries.map((e) =>
+			el(
+				"div",
+				{ class: "course-card admin-row" },
+				el("span", { class: "course-name" }, e.topic),
+				el("span", { class: "course-sub" }, `${e.learners} · ${e.skills.join(", ")}`),
+				el(
+					"button",
+					{
+						class: "chip small",
+						onclick: async () => {
+							await catalog.remove(e.key, token);
+							void showAdmin();
+						},
+					},
+					"Remove",
+				),
+			),
+		),
+		el(
+			"button",
+			{
+				class: "chip small",
+				onclick: () => {
+					localStorage.removeItem(ADMIN_KEY);
+					void showAdmin();
+				},
+			},
+			"Forget the token on this device",
 		),
 	);
 }
