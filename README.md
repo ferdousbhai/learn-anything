@@ -65,5 +65,6 @@ input tokens, $0.15 cached, $15 output including thinking); AI Studio's
 pnpm install
 pnpm dev          # http://localhost:5173
 pnpm check        # types + tests
+pnpm e2e          # headless browser checks, Gemini faked (BASE=https://learn.ferdousbhai.com for production)
 pnpm deploy       # learn.ferdousbhai.com
 ```

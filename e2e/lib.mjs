@@ -1,0 +1,52 @@
+// Shared helpers for the headless browser checks. Gemini is faked, so no key or money is needed.
+import { chromium } from "playwright";
+
+export const BASE = process.env.BASE ?? process.argv[2] ?? "http://127.0.0.1:8789";
+
+export function launch() {
+	// Headless only: these checks never open a window.
+	return chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || undefined });
+}
+
+export const skillmap = (topic, skills, phase = "learning") =>
+	"\n\n```skillmap\n" + JSON.stringify({ topic, phase, target: 4, skills }) + "\n```";
+
+/** Fakes Gemini: GET checks the key, POST streams the next canned reply as two SSE chunks. */
+export function fakeGemini(replies, seen = { calls: 0, bodies: [], keys: [], referers: [], cookies: [] }) {
+	return {
+		seen,
+		async handler(route) {
+			const req = route.request();
+			const h = await req.allHeaders();
+			seen.keys.push(h["x-goog-api-key"]);
+			seen.referers.push(h["referer"] ?? "(none)");
+			if (h["cookie"]) seen.cookies.push(h["cookie"]);
+			if (req.method() === "GET")
+				return route.fulfill({ status: 200, contentType: "application/json", body: '{"name":"models/gemini-4-neon"}' });
+			seen.bodies.push(req.postDataJSON());
+			const text = replies(seen.calls++);
+			const half = Math.floor(text.length / 2);
+			const chunk = (t, last) =>
+				"data: " +
+				JSON.stringify({
+					candidates: [
+						{
+							content: { role: "model", parts: [last ? { text: t, thoughtSignature: `sig${seen.calls}` } : { text: t }] },
+							...(last ? { finishReason: "STOP" } : {}),
+						},
+					],
+					...(last ? { usageMetadata: { promptTokenCount: 1320, candidatesTokenCount: 200, thoughtsTokenCount: 550 } } : {}),
+				}) +
+				"\r\n\r\n";
+			return route.fulfill({ status: 200, contentType: "text/event-stream", body: chunk(text.slice(0, half)) + chunk(text.slice(half), true) });
+		},
+	};
+}
+
+export function check(results, failures) {
+	console.log(JSON.stringify(results, null, 1));
+	if (failures.length) {
+		console.error("FAILED:\n- " + failures.join("\n- "));
+		process.exitCode = 1;
+	} else console.log("all checks passed");
+}

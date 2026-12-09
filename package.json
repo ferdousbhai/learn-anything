@@ -9,12 +9,14 @@
 		"test": "vp test run",
 		"typecheck": "cf workers types && tsc --noEmit -p . && tsc --noEmit -p tsconfig.client.json",
 		"check": "pnpm typecheck && pnpm test",
-		"lint:prose": "node ~/github.com/ferdousbhai/slop-detector/bin/slop-detector.js"
+		"lint:prose": "node ~/github.com/ferdousbhai/slop-detector/bin/slop-detector.js",
+		"e2e": "node e2e/tutor.mjs && node e2e/offline.mjs"
 	},
 	"devDependencies": {
 		"@cloudflare/vite-plugin": "^2.0.0-rc.0",
 		"@cloudflare/vitest-plugin": "^1.8.3",
 		"cf": "^1.0.0-rc.6",
+		"playwright": "^1.65.2",
 		"typescript": "^7.0.2",
 		"vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
 		"vite-plus": "1.4.0",
