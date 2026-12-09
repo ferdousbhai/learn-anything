@@ -2,6 +2,7 @@
 	"name": "learn-anything",
 	"private": true,
 	"type": "module",
+	"packageManager": "pnpm@12.28.0",
 	"scripts": {
 		"dev": "cf dev",
 		"build": "cf build",
@@ -13,9 +14,9 @@
 		"e2e": "node e2e/tutor.mjs && node e2e/catalog.mjs && node e2e/offline.mjs"
 	},
 	"devDependencies": {
-		"@cloudflare/vite-plugin": "^2.0.0-rc.0",
-		"@cloudflare/vitest-plugin": "^1.8.3",
-		"cf": "^1.0.0-rc.6",
+		"@cloudflare/vite-plugin": "^2.0.1",
+		"@cloudflare/vitest-plugin": "^1.11.1",
+		"cf": "^1.0.0",
 		"playwright": "^1.65.2",
 		"typescript": "^7.0.2",
 		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
