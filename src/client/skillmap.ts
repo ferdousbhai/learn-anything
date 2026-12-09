@@ -5,12 +5,14 @@ export type SkillMap = { topic: string; phase: Phase; target: number; skills: Sk
 const BLOCK = /```skillmap\s*\n([\s\S]*?)```/g;
 const PHASES: Phase[] = ["diagnostic", "learning", "assessment", "complete"];
 
-/** The visible text, with skillmap blocks removed (including one still streaming in). */
+/** The app's own blocks in a reply: the skill map, and the sources it proposes (sources.ts). */
+const APP_BLOCK = /```(?:skillmap|sources)\s*\n[\s\S]*?```/g;
+
+/** The visible text, with the app's blocks removed (including one still streaming in). */
 export function visibleText(text: string): string {
-	const cut = text.indexOf("```skillmap");
-	const head = cut === -1 ? text : text.slice(0, cut);
-	const tail = cut === -1 ? "" : text.slice(cut).replace(BLOCK, "");
-	return (head + (tail.includes("```skillmap") ? "" : tail)).trimEnd();
+	const done = text.replace(APP_BLOCK, "");
+	const open = done.search(/```(?:skillmap|sources)/);
+	return (open === -1 ? done : done.slice(0, open)).trimEnd();
 }
 
 /** The last valid skillmap block in a message, if any. */

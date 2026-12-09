@@ -1,5 +1,5 @@
 // Start a course, answer twice, level up, reload; check the key only ever goes to Google.
-import { BASE, check, fakeGemini, launch, skillmap } from "./lib.mjs";
+import { BASE, check, fakeGemini, launch, skillmap, sources } from "./lib.mjs";
 
 const KEY = "AIzaFAKEKEY123";
 const skills = (lv) => [
@@ -8,7 +8,9 @@ const skills = (lv) => [
 	{ name: "Recursive structure", level: 0, focus: false },
 ];
 const replies = [
-	"I'll ask a few questions to see where you are.\n\n**What happens with no base case?**" + skillmap("Recursion", skills(0), "diagnostic"),
+	"I'll ask a few questions to see where you are.\n\n**What happens with no base case?**" +
+		sources(["https://docs.python.org/3/tutorial/controlflow.html", "https://broken.example/recursion"]) +
+		skillmap("Recursion", skills(0), "diagnostic"),
 	"Right.\n\n- one\n- `two`\n\n**What does each call push onto the stack?**" + skillmap("Recursion", skills(2)),
 	"Level 3 on base cases.\n\n**Write a base case for factorial.**" + skillmap("Recursion", skills(3)),
 ];
@@ -35,6 +37,9 @@ await page.waitForFunction(() => document.querySelectorAll(".msg.tutor").length 
 await page.fill("textarea.reply", "The return address and locals");
 await page.click("button.send");
 await page.waitForSelector(".levelup");
+// The learner adds a source of their own.
+await page.fill("input.source-url", "https://en.wikipedia.org/wiki/Recursion");
+await page.press("input.source-url", "Enter");
 const r = {
 	xp: await page.textContent(".stat.xp"),
 	spent: await page.textContent(".spent"),
@@ -56,11 +61,18 @@ r.referers = [...new Set(gemini.seen.referers)];
 r.cookiesToGoogle = gemini.seen.cookies.length;
 r.thoughtSignatureKept = JSON.stringify(gemini.seen.bodies[2]?.contents).includes("sig1");
 r.thinkingLevel = gemini.seen.bodies[0]?.generationConfig?.thinkingConfig?.thinkingLevel;
+r.urlContextOn = gemini.seen.bodies.every((b) => JSON.stringify(b.tools) === '[{"url_context":{}}]');
+const systemOf = (n) => gemini.seen.bodies[n]?.systemInstruction?.parts?.[0]?.text ?? "";
+r.sourcesSent = [systemOf(0).includes("None yet"), systemOf(1).includes("- https://docs.python.org/"), systemOf(2).includes("broken.example")];
+r.sourceStates = await page.$$eval(".source-list li", (lis) => lis.map((li) => li.className));
 r.errors = errors;
 await browser.close();
 
 const f = [];
-if (firstText.includes("skillmap")) f.push("skillmap block leaked into the message");
+if (firstText.includes("skillmap") || firstText.includes("sources")) f.push("an app block leaked into the message");
+if (!r.urlContextOn) f.push("URL context tool not on every request");
+if (r.sourcesSent.join() !== "true,true,false") f.push(`sources in the prompt: ${r.sourcesSent}`);
+if (r.sourceStates.join() !== "read,failed,unread") f.push(`source states: ${r.sourceStates}`);
 if (r.xp !== "45 XP") f.push(`xp ${r.xp}, expected 45 XP`);
 if (r.spent !== "5¢") f.push(`spent ${r.spent}, expected 5¢`);
 if (r.focusPips !== 3) f.push("level 3 not kept after reload");

@@ -1,10 +1,11 @@
 import "./style.css";
 import TUTOR_PROMPT from "./tutor-prompt.md?raw";
-import { checkKey, costOf, GeminiError, streamReply, type Content } from "./gemini.ts";
+import { checkKey, costOf, GeminiError, streamReply, textOf, type Content } from "./gemini.ts";
 import { keyStore } from "./key.ts";
 import * as sync from "./sync.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { levelUps, parseSkillMap, progressOf, visibleText, type SkillMap } from "./skillmap.ts";
+import { addSources, applyRetrieval, cleanUrl, MAX_SOURCES, parseSources, shortName, sourcesSection } from "./sources.ts";
 import {
 	addSpend,
 	freshProfile,
@@ -259,6 +260,7 @@ async function startCourse(topic: string, mastery: boolean): Promise<void> {
 		updatedAt: Date.now(),
 		progress: 0,
 		map: null,
+		sources: [],
 		contents: [
 			{
 				role: "user",
@@ -307,6 +309,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 
 	const thread = el("div", { class: "thread", role: "log", ariaLive: "polite" });
 	const mapPanel = el("aside", { class: "map" });
+	const sourcesPanel = el("div", { class: "sources" });
 	const box = el("textarea", {
 		class: "reply",
 		rows: 1,
@@ -328,7 +331,17 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 		class: "spent",
 		title: "Estimated Gemini cost of this course, billed to your key (your AI Pro or Ultra credits first)",
 	}, money(c.spent ?? 0));
-	const drawMap = () => renderMap(mapPanel, c);
+	const drawSources = () =>
+		renderSources(sourcesPanel, c, () => {
+			c.updatedAt = Date.now();
+			save(c);
+			drawSources();
+		});
+	const drawMap = () => {
+		renderMap(mapPanel, c);
+		mapPanel.append(sourcesPanel);
+		drawSources();
+	};
 	const autosize = () => {
 		box.style.height = "auto";
 		box.style.height = `${Math.min(box.scrollHeight, 220)}px`;
@@ -432,7 +445,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 		scrollDown(thread);
 		abort = new AbortController();
 		try {
-			const { reply, usage } = await streamReply(
+			const { reply, usage, read } = await streamReply(
 				key,
 				systemFor(c),
 				historyFor(c),
@@ -450,7 +463,10 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 			c.spent = (c.spent ?? 0) + usd;
 			addSpend(profile, usd);
 			spentLabel.textContent = money(c.spent);
-			const map = parseSkillMap(reply.parts[0].text ?? "");
+			const said = textOf(reply);
+			c.sources = addSources(applyRetrieval(c.sources ?? [], read), parseSources(said), "tutor");
+			drawSources();
+			const map = parseSkillMap(said);
 			if (map) {
 				for (const up of levelUps(c.map, map)) {
 					profile.xp += 25 * (up.to - up.from);
@@ -464,7 +480,7 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 				c.progress = progressOf(map);
 				drawMap();
 			}
-			live.replaceChildren(renderMarkdown(visibleText(reply.parts[0].text ?? "")));
+			live.replaceChildren(renderMarkdown(visibleText(said)));
 			c.updatedAt = Date.now();
 			save(c);
 		} catch (err) {
@@ -500,8 +516,9 @@ function bubble(msg: Content): HTMLElement {
 }
 
 function systemFor(c: Course): string {
-	if (c.contents.length <= HISTORY_LIMIT || !c.map) return TUTOR_PROMPT;
-	return `${TUTOR_PROMPT}\n\n## Where this course stands\n\nThe earlier part of this course is not shown. The course is about: ${c.topic}. The latest skill map was:\n\n\`\`\`skillmap\n${JSON.stringify(c.map)}\n\`\`\``;
+	const prompt = `${TUTOR_PROMPT}\n\n${sourcesSection(c.sources ?? [])}`;
+	if (c.contents.length <= HISTORY_LIMIT || !c.map) return prompt;
+	return `${prompt}\n\n## Where this course stands\n\nThe earlier part of this course is not shown. The course is about: ${c.topic}. The latest skill map was:\n\n\`\`\`skillmap\n${JSON.stringify(c.map)}\n\`\`\``;
 }
 
 function historyFor(c: Course): Content[] {
@@ -572,6 +589,63 @@ function renderMap(panel: HTMLElement, c: Course): void {
 				),
 			),
 		),
+	);
+}
+
+/** The course's sources under its skill map: each with whether the tutor could read it, a way to remove it, and a
+ * field to add one. `changed` saves the course and draws the list again. */
+function renderSources(panel: HTMLElement, c: Course, changed: () => void): void {
+	const list = c.sources ?? [];
+	const field = el("input", { class: "source-url", type: "url", placeholder: "Add a link", ariaLabel: "Add a source link" });
+	const add = () => {
+		const url = cleanUrl(field.value);
+		if (!url) {
+			field.setCustomValidity("Paste a link that starts with https://");
+			field.reportValidity();
+			return;
+		}
+		c.sources = addSources(list, [url], "learner");
+		changed();
+	};
+	field.addEventListener("input", () => field.setCustomValidity(""));
+	field.addEventListener("keydown", (e) => {
+		if (e.key === "Enter") {
+			e.preventDefault();
+			add();
+		}
+	});
+	const state = { unread: "Not read yet", read: "Read", failed: "Could not be read" };
+	panel.replaceChildren(
+		el("h2", {}, "Sources"),
+		list.length
+			? el(
+					"ul",
+					{ class: "source-list" },
+					...list.map((s) =>
+						el(
+							"li",
+							{ class: s.status },
+							el("a", { href: s.url, target: "_blank", rel: "noopener", title: state[s.status] }, shortName(s.url)),
+							el(
+								"button",
+								{
+									class: "icon small",
+									title: "Remove",
+									ariaLabel: `Remove ${shortName(s.url)}`,
+									onclick: () => {
+										c.sources = list.filter((x) => x.url !== s.url);
+										changed();
+									},
+								},
+								"×",
+							),
+						),
+					),
+				)
+			: el("p", { class: "muted" }, "The tutor suggests some in its first reply."),
+		list.length < MAX_SOURCES
+			? el("div", { class: "source-add" }, field, el("button", { class: "chip small", onclick: add }, "Add"))
+			: el("p", { class: "muted" }, `${MAX_SOURCES} is the most it can read.`),
 	);
 }
 

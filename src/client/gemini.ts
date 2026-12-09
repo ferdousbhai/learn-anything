@@ -46,20 +46,29 @@ export async function checkKey(key: string): Promise<void> {
 	if (!res.ok) throw await errorOf(res);
 }
 
-/** Streams one tutor reply. Calls onText with the whole text so far. */
+/** A message's whole text, across its parts. */
+export function textOf(msg: Content): string {
+	return msg.parts.map((p) => p.text ?? "").join("");
+}
+
+/** Streams one tutor reply, with Gemini's URL context tool on so that it reads the course's sources. Calls onText
+ * with the whole text so far. The reply's parts are kept as Gemini sent them, each thought signature on the part it
+ * came on, since Google asks for them back exactly as received; streamed text is joined into the part it belongs to.
+ * `read` is what URL context says it fetched (`urlContextMetadata.urlMetadata`). */
 export async function streamReply(
 	key: string,
 	system: string,
 	contents: Content[],
 	onText: (text: string) => void,
 	signal: AbortSignal,
-): Promise<{ reply: Content; usage: Usage }> {
+): Promise<{ reply: Content; usage: Usage; read: unknown[] }> {
 	const res = await fetch(`${API}/${MODEL}:streamGenerateContent?alt=sse`, {
 		method: "POST",
 		headers: { "content-type": "application/json", "x-goog-api-key": key },
 		body: JSON.stringify({
 			systemInstruction: { parts: [{ text: system }] },
 			contents,
+			tools: [{ url_context: {} }],
 			generationConfig: { thinkingConfig: { thinkingLevel: "high" } },
 		}),
 		signal,
@@ -69,7 +78,10 @@ export async function streamReply(
 	if (!res.ok || !res.body) throw await errorOf(res);
 
 	let text = "";
-	let signature: string | undefined;
+	// The parts as received: text runs on in the open part until a signed part closes it.
+	const parts: Part[] = [];
+	let open: Part | null = null;
+	const read: unknown[] = [];
 	let finish: string | undefined;
 	const usage: Usage = { input: 0, cached: 0, output: 0 };
 	let buffer = "";
@@ -93,9 +105,18 @@ export async function streamReply(
 			const candidate = chunk.candidates?.[0];
 			for (const part of candidate?.content?.parts ?? []) {
 				if (part.thought) continue;
-				if (part.text) text += part.text;
-				if (part.thoughtSignature) signature = part.thoughtSignature;
+				if (part.text) {
+					text += part.text;
+					if (!open) parts.push((open = { text: "" }));
+					open.text += part.text;
+				}
+				if (part.thoughtSignature) {
+					if (open && part.text) open.thoughtSignature = part.thoughtSignature;
+					else parts.push({ text: "", thoughtSignature: part.thoughtSignature });
+					open = null;
+				}
 			}
+			for (const item of candidate?.urlContextMetadata?.urlMetadata ?? []) read.push(item);
 			if (candidate?.finishReason) finish = candidate.finishReason;
 			const meta = chunk.usageMetadata;
 			if (meta) {
@@ -112,5 +133,5 @@ export async function streamReply(
 			502,
 		);
 	}
-	return { reply: { role: "model", parts: [signature ? { text, thoughtSignature: signature } : { text }] }, usage };
+	return { reply: { role: "model", parts }, usage, read };
 }

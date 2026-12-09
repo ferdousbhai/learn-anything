@@ -755,6 +755,72 @@ select:focus-visible,
 	}
 }
 
+/* ---------- Sources ---------- */
+
+.sources {
+	margin-top: 18px;
+	padding-top: 14px;
+	border-top: 1px solid var(--line);
+}
+
+.source-list {
+	list-style: none;
+	margin: 0 0 10px;
+	padding: 0;
+	display: grid;
+	gap: 2px;
+}
+
+.source-list li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	font-size: 13px;
+}
+
+.source-list a {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: inherit;
+}
+
+.source-list li.read a::before {
+	content: "✓ ";
+	color: var(--good);
+}
+
+.source-list li.failed a {
+	color: var(--muted);
+	text-decoration: line-through;
+}
+
+.icon.small {
+	width: 26px;
+	height: 26px;
+	font-size: 15px;
+	flex: none;
+}
+
+.source-add {
+	display: flex;
+	gap: 6px;
+}
+
+.source-add input {
+	flex: 1;
+	min-width: 0;
+	font-size: 13px;
+	padding: 6px 10px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: transparent;
+	color: inherit;
+}
+
 /* ---------- Celebration ---------- */
 
 .levelup {

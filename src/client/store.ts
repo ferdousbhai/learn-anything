@@ -1,5 +1,6 @@
 import type { Content } from "./gemini.ts";
 import type { SkillMap } from "./skillmap.ts";
+import type { Source } from "./sources.ts";
 
 export type Course = {
 	id: string;
@@ -12,6 +13,8 @@ export type Course = {
 	contents: Content[];
 	/** Estimated Gemini spend on this course, in USD. */
 	spent?: number;
+	/** What the tutor teaches from (sources.ts); absent on a course made before there were any. */
+	sources?: Source[];
 };
 
 export type CourseSummary = { id: string; topic: string; progress: number; updatedAt: number };

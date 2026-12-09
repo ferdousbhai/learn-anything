@@ -11,7 +11,10 @@ export function launch() {
 export const skillmap = (topic, skills, phase = "learning") =>
 	"\n\n```skillmap\n" + JSON.stringify({ topic, phase, target: 4, skills }) + "\n```";
 
-/** Fakes Gemini: GET checks the key, POST streams the next canned reply as two SSE chunks. */
+export const sources = (urls) => "\n\n```sources\n" + JSON.stringify(urls) + "\n```";
+
+/** Fakes Gemini: GET checks the key, POST streams the next canned reply as two SSE chunks. As URL context would, it
+ * reports reading each source the system instruction lists, and failing on one whose URL says "broken". */
 export function fakeGemini(replies, seen = { calls: 0, bodies: [], keys: [], referers: [], cookies: [] }) {
 	return {
 		seen,
@@ -26,13 +29,18 @@ export function fakeGemini(replies, seen = { calls: 0, bodies: [], keys: [], ref
 			seen.bodies.push(req.postDataJSON());
 			const text = replies(seen.calls++);
 			const half = Math.floor(text.length / 2);
+			const system = seen.bodies.at(-1)?.systemInstruction?.parts?.[0]?.text ?? "";
+			const urlMetadata = [...system.matchAll(/^- (https?:\/\/\S+)$/gm)].map((m) => ({
+				retrievedUrl: m[1],
+				urlRetrievalStatus: m[1].includes("broken") ? "URL_RETRIEVAL_STATUS_ERROR" : "URL_RETRIEVAL_STATUS_SUCCESS",
+			}));
 			const chunk = (t, last) =>
 				"data: " +
 				JSON.stringify({
 					candidates: [
 						{
 							content: { role: "model", parts: [last ? { text: t, thoughtSignature: `sig${seen.calls}` } : { text: t }] },
-							...(last ? { finishReason: "STOP" } : {}),
+							...(last ? { finishReason: "STOP", ...(urlMetadata.length ? { urlContextMetadata: { urlMetadata } } : {}) } : {}),
 						},
 					],
 					...(last ? { usageMetadata: { promptTokenCount: 1320, candidatesTokenCount: 200, thoughtsTokenCount: 550 } } : {}),
