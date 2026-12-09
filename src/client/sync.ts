@@ -239,5 +239,3 @@ export async function forgetAll(): Promise<void> {
 		m.epoch = epoch;
 	});
 }
-
-addEventListener("online", () => void refresh());
