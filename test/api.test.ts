@@ -21,7 +21,9 @@ const write = (cookie: string, path: string, method: string, body?: unknown) =>
 
 it("starts an empty learner and hands out an id cookie", async () => {
 	const res = await SELF.fetch(`${origin}/api/state`);
-	expect(await res.json()).toEqual({ profile: null, courses: [] });
+	const body = await res.json<{ learner: string }>();
+	expect(body).toMatchObject({ profile: null, courses: [], deleted: [], epoch: 0 });
+	expect(res.headers.get("set-cookie")).toContain(`la_learner=${body.learner};`);
 	expect(res.headers.get("set-cookie")).toMatch(/^la_learner=[0-9a-f-]{36};/);
 });
 
@@ -70,5 +72,55 @@ it("forgets everything on request", async () => {
 	await write(cookie, "/api/profile", "PUT", { xp: 50 });
 	await write(cookie, "/api/forget", "POST", {});
 	const state = await (await SELF.fetch(`${origin}/api/state`, { headers: { cookie } })).json();
-	expect(state).toEqual({ profile: null, courses: [] });
+	expect(state).toMatchObject({ profile: null, courses: [], deleted: [], epoch: 1 });
+});
+
+it("remembers deletes, so a stale copy cannot come back", async () => {
+	const cookie = await newLearner();
+	const course = { id: "zombie123456", topic: "Old", updatedAt: 1 };
+	await write(cookie, "/api/courses/zombie123456", "PUT", course);
+	await write(cookie, "/api/courses/zombie123456", "DELETE");
+	expect((await write(cookie, "/api/courses/zombie123456", "PUT", course)).status).toBe(410);
+	const state = await (await SELF.fetch(`${origin}/api/state`, { headers: { cookie } })).json<{ deleted: string[] }>();
+	expect(state.deleted).toEqual(["zombie123456"]);
+});
+
+it("keeps the device's timestamp on a course", async () => {
+	const cookie = await newLearner();
+	await write(cookie, "/api/courses/stamped12345", "PUT", { id: "stamped12345", topic: "T", updatedAt: 1234 });
+	const state = await (await SELF.fetch(`${origin}/api/state`, { headers: { cookie } })).json<{ courses: { updatedAt: number }[] }>();
+	expect(state.courses[0].updatedAt).toBe(1234);
+});
+
+it("restores progress from a code after cookies are cleared", async () => {
+	const cookie = await newLearner();
+	const learner = (await (await SELF.fetch(`${origin}/api/state`, { headers: { cookie } })).json<{ learner: string }>()).learner;
+	await write(cookie, "/api/courses/keepme123456", "PUT", { id: "keepme123456", topic: "Kept" });
+
+	// A browser with no cookie gets a new, empty learner...
+	const fresh = await SELF.fetch(`${origin}/api/state`);
+	expect((await fresh.json<{ courses: unknown[] }>()).courses).toEqual([]);
+
+	// ...until it hands back the code it remembered.
+	const restored = await SELF.fetch(`${origin}/api/restore`, {
+		method: "POST",
+		headers: { origin, "content-type": "application/json" },
+		body: JSON.stringify({ code: learner.toUpperCase() }),
+	});
+	expect(restored.status).toBe(200);
+	expect(restored.headers.get("set-cookie")).toContain(`la_learner=${learner};`);
+	const body = await restored.json<{ learner: string; courses: { id: string }[] }>();
+	expect(body.learner).toBe(learner);
+	expect(body.courses.map((c) => c.id)).toEqual(["keepme123456"]);
+});
+
+it("rejects anything but a real progress code", async () => {
+	for (const code of ["", "abc", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 42]) {
+		const res = await SELF.fetch(`${origin}/api/restore`, {
+			method: "POST",
+			headers: { origin, "content-type": "application/json" },
+			body: JSON.stringify({ code }),
+		});
+		expect(res.status).toBe(400);
+	}
 });

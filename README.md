@@ -16,8 +16,15 @@ keep you coming back.
 - **Your key, your browser**: learners bring their own Gemini API key. It is kept in the
   browser (localStorage, or sessionStorage if "Remember on this device" is off) and sent
   only to `generativelanguage.googleapis.com`. The Worker never receives it.
-- **Progress**: one SQLite-backed Durable Object per learner, named by a random id in an
-  HttpOnly cookie. No accounts. Settings has "Delete all my progress".
+- **Progress**: local-first. Everything is saved in the browser's IndexedDB first, then
+  synced to one SQLite-backed Durable Object per learner. No accounts.
+  - Works offline: a service worker (`public/sw.js`) caches the page; answers typed
+    offline are queued and sent to the tutor on reconnect.
+  - Survives cleared cookies: the browser keeps its learner id beside its local copy and
+    reattaches. Settings shows a **progress code** that restores everything after clearing
+    all browser data, or brings it to another device.
+  - Newest edit wins per course; a delete on any device wins; "Delete all my progress"
+    reaches every device on its next sync.
 - **Hosting**: a Cloudflare Worker with static assets. Only `/api/*` runs the Worker.
 
 ## Paying with Google AI Pro or Ultra credits

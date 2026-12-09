@@ -6,6 +6,7 @@ export { Learner };
 // The Gemini API key never reaches this Worker; the page talks to Google directly.
 const COOKIE = "la_learner";
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const json = (body: unknown, status = 200, headers: HeadersInit = {}) =>
 	new Response(JSON.stringify(body), {
@@ -59,7 +60,24 @@ export default {
 		const path = url.pathname;
 		const courseMatch = path.match(/^\/api\/courses\/([A-Za-z0-9_-]{8,64})$/);
 
-		if (path === "/api/state" && request.method === "GET") return json(await learner.state(), 200, extra);
+		// The page keeps its learner id beside its local copy, so a browser whose cookies were
+		// cleared (or another device given the progress code) can reattach to the same progress.
+		if (path === "/api/state" && request.method === "GET")
+			return json(Object.assign({ learner: id }, await learner.state()), 200, extra);
+
+		if (path === "/api/restore" && request.method === "POST") {
+			let code: unknown;
+			try {
+				code = ((await request.json()) as { code?: unknown }).code;
+			} catch {
+				return json({ error: "bad JSON" }, 400, extra);
+			}
+			if (typeof code !== "string" || !UUID.test(code.trim().toLowerCase()))
+				return json({ error: "That is not a progress code." }, 400, extra);
+			const restored = code.trim().toLowerCase();
+			const state = await ctx.exports.Learner.getByName(restored).state();
+			return json(Object.assign({ learner: restored }, state), 200, { "set-cookie": setCookie(restored) });
+		}
 
 		if (path === "/api/profile" && request.method === "PUT") {
 			const body = await readBody(request, MAX_PROFILE_BYTES);
@@ -74,8 +92,7 @@ export default {
 		}
 
 		if (path === "/api/forget" && request.method === "POST") {
-			await learner.forgetEverything();
-			return json({ ok: true }, 200, extra);
+			return json({ ok: true, epoch: await learner.forgetEverything() }, 200, extra);
 		}
 
 		if (courseMatch) {
@@ -93,7 +110,7 @@ export default {
 			if (request.method === "PUT") {
 				const body = await readBody(request, MAX_COURSE_BYTES);
 				if (body === null) return json({ error: "course too large" }, 413, extra);
-				let course: { id?: unknown; topic?: unknown; progress?: unknown };
+				let course: { id?: unknown; topic?: unknown; progress?: unknown; updatedAt?: unknown };
 				try {
 					course = JSON.parse(body);
 				} catch {
@@ -102,7 +119,13 @@ export default {
 				if (course.id !== courseId || typeof course.topic !== "string")
 					return json({ error: "bad course" }, 400, extra);
 				const progress = typeof course.progress === "number" ? Math.max(0, Math.min(1, course.progress)) : 0;
-				const result = await learner.saveCourse(courseId, course.topic.slice(0, 200), progress, body);
+				// The device's own timestamp orders edits, so sync compares like with like.
+				const updatedAt =
+					typeof course.updatedAt === "number" && Number.isFinite(course.updatedAt)
+						? Math.min(course.updatedAt, Date.now() + 86_400_000)
+						: Date.now();
+				const result = await learner.saveCourse(courseId, course.topic.slice(0, 200), progress, updatedAt, body);
+				if (result === "deleted") return json({ error: "deleted" }, 410, extra);
 				return result === "ok" ? json({ ok: true }, 200, extra) : json({ error: "too many courses" }, 409, extra);
 			}
 		}

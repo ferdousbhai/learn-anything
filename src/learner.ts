@@ -31,10 +31,23 @@ export class Learner extends DurableObject {
 					id INTEGER PRIMARY KEY CHECK (id = 1),
 					data TEXT NOT NULL
 				);
+				CREATE TABLE IF NOT EXISTS deleted (
+					id TEXT PRIMARY KEY,
+					at INTEGER NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS meta (
+					k TEXT PRIMARY KEY,
+					v INTEGER NOT NULL
+				);
 			`);
 	}
 
-	state(): { profile: unknown; courses: CourseSummary[] } {
+	/** Bumped by "delete all", so other devices know to drop their local copies. */
+	private epoch(): number {
+		return this.ctx.storage.sql.exec<{ v: number }>("SELECT v FROM meta WHERE k = 'epoch'").toArray()[0]?.v ?? 0;
+	}
+
+	state(): { profile: unknown; courses: CourseSummary[]; deleted: string[]; epoch: number } {
 		const row = this.ctx.storage.sql.exec<{ data: string }>("SELECT data FROM profile WHERE id = 1").toArray()[0];
 		const courses = this.ctx.storage.sql
 			.exec<{ id: string; topic: string; progress: number; updated_at: number }>(
@@ -42,7 +55,11 @@ export class Learner extends DurableObject {
 			)
 			.toArray()
 			.map((c) => ({ id: c.id, topic: c.topic, progress: c.progress, updatedAt: c.updated_at }));
-		return { profile: row ? JSON.parse(row.data) : null, courses };
+		const deleted = this.ctx.storage.sql
+			.exec<{ id: string }>("SELECT id FROM deleted")
+			.toArray()
+			.map((d) => d.id);
+		return { profile: row ? JSON.parse(row.data) : null, courses, deleted, epoch: this.epoch() };
 	}
 
 	course(id: string): string | null {
@@ -50,7 +67,9 @@ export class Learner extends DurableObject {
 		return row?.data ?? null;
 	}
 
-	saveCourse(id: string, topic: string, progress: number, data: string): "ok" | "full" {
+	saveCourse(id: string, topic: string, progress: number, updatedAt: number, data: string): "ok" | "full" | "deleted" {
+		// A delete on any device wins over a stale copy uploaded later.
+		if (this.ctx.storage.sql.exec("SELECT 1 FROM deleted WHERE id = ?", id).toArray().length) return "deleted";
 		const exists = this.ctx.storage.sql.exec("SELECT 1 FROM courses WHERE id = ?", id).toArray().length > 0;
 		if (!exists) {
 			const count = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM courses").one().n;
@@ -63,7 +82,7 @@ export class Learner extends DurableObject {
 			id,
 			topic,
 			progress,
-			Date.now(),
+			updatedAt,
 			data,
 		);
 		return "ok";
@@ -71,6 +90,11 @@ export class Learner extends DurableObject {
 
 	deleteCourse(id: string): void {
 		this.ctx.storage.sql.exec("DELETE FROM courses WHERE id = ?", id);
+		this.ctx.storage.sql.exec(
+			"INSERT INTO deleted (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
+			id,
+			Date.now(),
+		);
 	}
 
 	saveProfile(data: string): void {
@@ -80,8 +104,11 @@ export class Learner extends DurableObject {
 		);
 	}
 
-	async forgetEverything(): Promise<void> {
+	async forgetEverything(): Promise<number> {
+		const next = this.epoch() + 1;
 		await this.ctx.storage.deleteAll();
 		this.migrate();
+		this.ctx.storage.sql.exec("INSERT INTO meta (k, v) VALUES ('epoch', ?)", next);
+		return next;
 	}
 }

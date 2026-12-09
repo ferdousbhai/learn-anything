@@ -2,11 +2,11 @@ import "./style.css";
 import TUTOR_PROMPT from "./tutor-prompt.md?raw";
 import { checkKey, costOf, GeminiError, streamReply, type Content } from "./gemini.ts";
 import { keyStore } from "./key.ts";
+import * as sync from "./sync.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { levelUps, parseSkillMap, progressOf, visibleText, type SkillMap } from "./skillmap.ts";
 import {
 	addSpend,
-	api,
 	freshProfile,
 	monthSpend,
 	recordAnswer,
@@ -73,6 +73,7 @@ function header(): HTMLElement {
 		el(
 			"div",
 			{ class: "stats" },
+			navigator.onLine ? null : el("span", { class: "stat offline", title: "Progress is saved on this device and syncs when you reconnect" }, "Offline"),
 			el(
 				"span",
 				{ class: `stat streak${lit ? " lit" : ""}`, title: `Best streak: ${p.best} days` },
@@ -135,18 +136,31 @@ async function route(): Promise<void> {
 	abort = null;
 	if (!loaded) {
 		try {
-			const state = await api.state();
-			profile = settle(state.profile ?? freshProfile());
-			courses = state.courses;
+			({ profile, courses } = await sync.loadLocal());
 		} catch {
-			// Offline or blocked: start fresh, saves will retry on the next turn.
+			// No IndexedDB (private mode in some browsers): the server copy still works.
 		}
 		loaded = true;
+		void pullFromServer();
 	}
 	const m = location.pathname.match(/^\/c\/([A-Za-z0-9_-]{8,64})$/);
 	if (m) await showCourse(m[1]);
 	else showHome();
 }
+
+/** Merges the server copy in the background and redraws the home page if it changed. */
+async function pullFromServer(): Promise<void> {
+	if (!(await sync.refresh())) return;
+	({ profile, courses } = await sync.loadLocal());
+	if (!location.pathname.startsWith("/c/")) showHome();
+	else refreshHeader(false);
+}
+
+addEventListener("online", () => {
+	refreshHeader(false);
+	void pullFromServer();
+});
+addEventListener("offline", () => refreshHeader(false));
 
 // ---------- Home ----------
 
@@ -287,7 +301,8 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 	if (!course) {
 		app.replaceChildren(header(), el("main", { class: "loading" }, "Loading…"));
 		try {
-			course = await api.course(id);
+			course = await sync.loadCourse(id);
+			if (!course) throw new Error("missing");
 		} catch {
 			app.replaceChildren(
 				header(),
@@ -295,7 +310,13 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 					"main",
 					{ class: "home" },
 					el("h1", {}, "Course not found"),
-					el("p", { class: "lede" }, "It may have been deleted, or it was started in another browser."),
+					el(
+						"p",
+						{ class: "lede" },
+						navigator.onLine
+							? "It may have been deleted. To bring progress over from another browser, use its progress code in Settings."
+							: "You're offline, and this course isn't saved on this device yet.",
+					),
 					el("a", { class: "go", href: "/", onclick: nav("/") }, "Back home"),
 				),
 			);
@@ -378,10 +399,43 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 		if (!text || busy) return;
 		box.value = "";
 		autosize();
-		c.contents.push({ role: "user", parts: [{ text }] });
-		thread.append(bubble(c.contents.at(-1)!));
-		profile = recordAnswer(profile);
+		const last = c.contents.at(-1);
+		if (last?.role === "user" && c.contents.length > 1) {
+			// Still unanswered (offline or an error): add to it, so turns keep alternating.
+			last.parts = [{ text: `${last.parts.map((p) => p.text ?? "").join("")}\n\n${text}` }];
+			thread.querySelector(".msg.error")?.remove();
+			[...thread.querySelectorAll(".msg.me")].at(-1)?.remove();
+			thread.append(bubble(last));
+		} else {
+			c.contents.push({ role: "user", parts: [{ text }] });
+			thread.append(bubble(c.contents.at(-1)!));
+			profile = recordAnswer(profile);
+		}
+		c.updatedAt = Date.now();
+		save(c);
+		refreshHeader();
 		await turn();
+	}
+
+	let waiting: HTMLElement | null = null;
+	function waitForConnection(): void {
+		if (waiting) return;
+		waiting = el(
+			"div",
+			{ class: "msg offline" },
+			"You're offline. Your answer is saved and goes to the tutor when you reconnect.",
+		);
+		thread.append(waiting);
+		scrollDown(thread);
+		addEventListener(
+			"online",
+			() => {
+				waiting?.remove();
+				waiting = null;
+				if (document.contains(thread)) void turn();
+			},
+			{ once: true },
+		);
 	}
 
 	async function turn(): Promise<void> {
@@ -390,6 +444,8 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 			if (!(await askForKey())) return;
 			return turn();
 		}
+		if (!navigator.onLine) return waitForConnection();
+		thread.querySelector(".msg.error")?.remove();
 		busy = true;
 		send.disabled = true;
 		const live = el("div", { class: "msg tutor thinking" }, el("span", { class: "dots" }, "Thinking"));
@@ -435,19 +491,10 @@ async function showCourse(id: string, fresh = false): Promise<void> {
 		} catch (err) {
 			live.remove();
 			if ((err as Error).name === "AbortError") return;
-			// Drop the unanswered question so the course stays a clean back-and-forth.
-			const lost = c.contents.at(-1)?.role === "user" && c.contents.length > 1 ? c.contents.pop() : null;
-			const retry = el("button", { class: "chip small" }, "Try again");
+			if (!navigator.onLine) return waitForConnection();
+			// The answer stays saved; "Try again" asks the tutor about it once more.
+			const retry = el("button", { class: "chip small", onclick: () => turn() }, "Try again");
 			const note = el("div", { class: "msg error" }, explain(err), " ", retry);
-			retry.onclick = () => {
-				note.remove();
-				if (lost) {
-					c.contents.push(lost);
-				}
-				turn();
-			};
-			if (lost) thread.lastElementChild?.remove();
-			if (lost) thread.append(bubble(lost));
 			thread.append(note);
 			if (err instanceof GeminiError && (err.status === 400 || err.status === 401 || err.status === 403))
 				keyHint(note);
@@ -549,21 +596,20 @@ function renderMap(panel: HTMLElement, c: Course): void {
 	);
 }
 
-function refreshHeader(): void {
+function refreshHeader(saveProfile = true): void {
 	const old = document.querySelector("header.bar");
 	old?.replaceWith(header());
-	api.saveProfile(profile).catch(() => {});
+	if (saveProfile) void sync.saveProfile(profile);
 }
 
 function save(c: Course): void {
-	const summary = { id: c.id, topic: c.topic, progress: c.progress, updatedAt: c.updatedAt };
-	courses = [summary, ...courses.filter((x) => x.id !== c.id)];
-	api.saveCourse(c).catch((e) => toast(`Progress not saved: ${(e as Error).message}`));
+	courses = [sync.summaryOf(c), ...courses.filter((x) => x.id !== c.id)];
+	sync.saveCourse(c).catch(() => toast("Could not save on this device. Is storage full?"));
 }
 
 async function removeCourse(c: Course): Promise<void> {
 	if (!(await confirmDialog(`Delete “${c.topic}” and its progress?`, "Delete"))) return;
-	await api.deleteCourse(c.id).catch(() => {});
+	await sync.deleteCourse(c.id).catch(() => {});
 	courses = courses.filter((x) => x.id !== c.id);
 	openCourse = null;
 	nav("/")();
@@ -764,6 +810,51 @@ function askForKey(): Promise<boolean> {
 	});
 }
 
+function progressCodeBlock(d: () => HTMLDialogElement): HTMLElement {
+	const shown = el("code", { class: "code" }, "••••••••-••••-••••-••••-••••••••••••");
+	const reveal = el("button", { class: "chip small" }, "Show");
+	const copy = el("button", { class: "chip small" }, "Copy");
+	void sync.progressCode().then((code) => {
+		if (!code) {
+			shown.textContent = navigator.onLine ? "Not assigned yet" : "Assigned when you're online";
+			reveal.disabled = copy.disabled = true;
+			return;
+		}
+		reveal.onclick = () => {
+			shown.textContent = code;
+			reveal.remove();
+		};
+		copy.onclick = async () => {
+			await navigator.clipboard.writeText(code);
+			copy.textContent = "Copied";
+		};
+	});
+	const input = el("input", { class: "topic small", placeholder: "Paste a progress code", autocomplete: "off", spellcheck: false });
+	const use = el("button", { class: "chip small" }, "Restore");
+	use.onclick = async () => {
+		const code = input.value.trim();
+		if (!code) return;
+		use.disabled = true;
+		try {
+			await sync.restore(code);
+			({ profile, courses } = await sync.loadLocal());
+			openCourse = null;
+			d().close();
+			toast("Progress restored.");
+			nav("/")();
+		} catch (e) {
+			toast(navigator.onLine ? (e as Error).message : "Restoring needs a connection.");
+			use.disabled = false;
+		}
+	};
+	return el(
+		"div",
+		{ class: "codebox" },
+		el("div", { class: "row-inline" }, shown, reveal, copy),
+		el("div", { class: "row-inline" }, input, use),
+	);
+}
+
 function openSettings(): void {
 	const has = !!keyStore.get();
 	const goal = el("select", { ariaLabel: "Daily goal" });
@@ -811,7 +902,12 @@ function openSettings(): void {
 				: null,
 		),
 		el("h3", {}, "Your progress"),
-		el("p", { class: "muted" }, "Courses and streaks are saved under an anonymous ID in a cookie for this site."),
+		el(
+			"p",
+			{ class: "muted" },
+			"Saved on this device and synced to this site under an anonymous ID. Keep your progress code somewhere safe: it brings everything back after clearing browser data, or onto another device.",
+		),
+		progressCodeBlock(() => d),
 		el(
 			"div",
 			{ class: "actions left" },
@@ -822,7 +918,12 @@ function openSettings(): void {
 					onclick: async () => {
 						d.close();
 						if (!(await confirmDialog("Delete every course, your streak and your XP?", "Delete all"))) return;
-						await api.forget().catch(() => {});
+						try {
+							await sync.forgetAll();
+						} catch {
+							toast("Deleting needs a connection. Try again when you're online.");
+							return;
+						}
 						profile = freshProfile();
 						courses = [];
 						openCourse = null;
@@ -834,6 +935,20 @@ function openSettings(): void {
 		),
 		el("div", { class: "actions" }, el("button", { class: "go", onclick: () => d.close() }, "Done")),
 	);
+}
+
+// The service worker keeps the page usable offline. Its URL passes through the one
+// Trusted Types policy the CSP allows, which accepts nothing but /sw.js.
+type ScriptURLPolicy = { createScriptURL(url: string): string };
+const tt = (globalThis as { trustedTypes?: { createPolicy(name: string, rules: { createScriptURL(u: string): string }): ScriptURLPolicy } }).trustedTypes;
+if ("serviceWorker" in navigator && isSecureContext && !import.meta.env.DEV) {
+	const policy = tt?.createPolicy("sw-url", {
+		createScriptURL: (u) => {
+			if (u !== "/sw.js") throw new TypeError("Only /sw.js may run as a service worker");
+			return u;
+		},
+	});
+	navigator.serviceWorker.register(policy ? policy.createScriptURL("/sw.js") : "/sw.js").catch(() => {});
 }
 
 route();

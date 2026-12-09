@@ -997,3 +997,47 @@ select:focus-visible,
 	max-height: calc(100dvh - 28px);
 	overflow-y: auto;
 }
+
+/* ---------- Offline and progress code ---------- */
+
+.stat.offline {
+	color: var(--muted);
+	border-style: dashed;
+}
+
+.msg.offline {
+	border: 1px dashed var(--line);
+	color: var(--muted);
+	font-size: 15px;
+}
+
+.codebox {
+	display: grid;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+.row-inline {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.code {
+	font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	padding: 5px 8px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg);
+	user-select: all;
+	overflow-wrap: anywhere;
+}
+
+.sheet .topic.small {
+	flex: 1;
+	min-width: 180px;
+	margin: 0;
+	padding: 6px 10px;
+	font-size: 14px;
+}

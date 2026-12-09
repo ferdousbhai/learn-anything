@@ -26,6 +26,8 @@ export type Profile = {
 	goal: number;
 	/** Estimated Gemini spend per calendar month ("2026-12"), in USD. */
 	spend?: Record<string, number>;
+	/** When this profile last changed, for merging copies from several devices. */
+	updatedAt?: number;
 };
 
 export const freshProfile = (): Profile => ({
@@ -77,22 +79,3 @@ export function recordAnswer(p: Profile, now = new Date()): Profile {
 	next.xp += 10;
 	return next;
 }
-
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
-	const res = await fetch(path, {
-		...init,
-		credentials: "same-origin",
-		headers: init?.body ? { "content-type": "application/json" } : undefined,
-	});
-	if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
-	return res.json() as Promise<T>;
-}
-
-export const api = {
-	state: () => call<{ profile: Profile | null; courses: CourseSummary[] }>("/api/state"),
-	course: (id: string) => call<Course>(`/api/courses/${id}`),
-	saveCourse: (c: Course) => call(`/api/courses/${c.id}`, { method: "PUT", body: JSON.stringify(c) }),
-	deleteCourse: (id: string) => call(`/api/courses/${id}`, { method: "DELETE" }),
-	saveProfile: (p: Profile) => call("/api/profile", { method: "PUT", body: JSON.stringify(p) }),
-	forget: () => call("/api/forget", { method: "POST", body: "{}" }),
-};
