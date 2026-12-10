@@ -4,23 +4,26 @@ import { Learner, MAX_COURSE_BYTES, MAX_PROFILE_BYTES } from "./learner.ts";
 export { Catalog, Learner };
 
 const MAX_OUTLINE_BYTES = 20_000;
-const KEY = /^[0-9a-f]{16}$/;
+const MAX_RESTORE_BYTES = 1_024;
+const COOKIE = "la_learner";
+const COOKIE_RE = /(?:^|;\s*)la_learner=([A-Za-z0-9_-]{8,64})(?=\s*;|$)/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const CATALOG_KEY = /^\/api\/catalog\/([0-9a-f]{16})$/;
+const COURSE_ID = /^\/api\/courses\/([A-Za-z0-9_-]{8,64})$/;
+const encoder = new TextEncoder();
 
 /** Whether the request carries the owner's admin token (the ADMIN_TOKEN secret), compared in constant time. */
 function isOwner(request: Request, env: Env): boolean {
 	const token = env.ADMIN_TOKEN;
 	const given = request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
 	if (!token || !given) return false;
-	const [a, b] = [new TextEncoder().encode(given), new TextEncoder().encode(token)];
+	const a = encoder.encode(given);
+	const b = encoder.encode(token);
 	return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
 }
 
 // Learners are anonymous: a random id in an HttpOnly cookie names their Durable Object.
 // The Gemini API key never reaches this Worker; the page talks to Google directly.
-const COOKIE = "la_learner";
-const ID = /^[A-Za-z0-9_-]{8,64}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
 const JSON_HEADERS = {
 	"content-type": "application/json; charset=utf-8",
 	"cache-control": "no-store",
@@ -31,23 +34,59 @@ const json = (body: unknown, status = 200, headers: HeadersInit = {}) =>
 	new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...headers } });
 
 function learnerId(request: Request): string | null {
-	const match = request.headers.get("cookie")?.match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
-	return match && ID.test(match[1]) ? match[1] : null;
+	return request.headers.get("cookie")?.match(COOKIE_RE)?.[1] ?? null;
 }
 
 function setCookie(id: string): string {
 	return `${COOKIE}=${id}; Path=/api; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict`;
 }
 
+/** Reads a request body up to `limit` UTF-8 bytes without buffering unbounded input. */
 async function readBody(request: Request, limit: number): Promise<string | null> {
-	const text = await request.text();
-	return new TextEncoder().encode(text).length <= limit ? text : null;
+	const len = Number(request.headers.get("content-length"));
+	if (Number.isFinite(len) && len > limit) return null;
+	if (!request.body) return "";
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > limit) {
+				await reader.cancel();
+				return null;
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		out.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return new TextDecoder().decode(out);
+}
+
+/** Serves a public JSON body with a weak ETag so repeat visits revalidate with 304. */
+async function cachedJson(request: Request, body: unknown): Promise<Response> {
+	const raw = JSON.stringify(body);
+	const digest = await crypto.subtle.digest("SHA-256", encoder.encode(raw));
+	const etag = `W/"${[...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("")}"`;
+	const headers = { ...JSON_HEADERS, "cache-control": "no-cache", etag };
+	if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+	return new Response(raw, { headers });
 }
 
 export default {
 	async fetch(request, env, ctx): Promise<Response> {
 		const url = new URL(request.url);
-		if (!url.pathname.startsWith("/api/")) return new Response("Not found", { status: 404 });
+		const path = url.pathname;
+		if (!path.startsWith("/api/")) return new Response("Not found", { status: 404 });
 
 		// Writes must come from this site's own page.
 		if (request.method !== "GET") {
@@ -57,25 +96,57 @@ export default {
 				return json({ error: "expected JSON" }, 415);
 		}
 
-		let id = learnerId(request);
+		const existingId = learnerId(request);
+		const rateKey = existingId ?? request.headers.get("cf-connecting-ip") ?? "anon";
+		const { success } = await env.API_RATE_LIMITER.limit({ key: rateKey });
+		if (!success) return json({ error: "slow down" }, 429);
+
+		// Public read-only catalog and owner checks never mint a learner cookie, so concurrent
+		// startup calls to /api/state and /api/catalog cannot race on Set-Cookie.
+		const entryMatch = path.match(CATALOG_KEY);
+		if (path === "/api/catalog" && request.method === "GET") {
+			const entries = await ctx.exports.Catalog.getByName("catalog").list(url.searchParams.get("q") ?? "");
+			return cachedJson(request, { entries });
+		}
+		if (entryMatch) {
+			const catalog = ctx.exports.Catalog.getByName("catalog");
+			if (request.method === "GET") {
+				const entry = await catalog.get(entryMatch[1]);
+				return entry ? cachedJson(request, entry) : json({ error: "not found" }, 404);
+			}
+			if (request.method === "DELETE") {
+				if (!isOwner(request, env)) return json({ error: "not allowed" }, 403);
+				await catalog.remove(entryMatch[1]);
+				return json({ ok: true });
+			}
+		}
+		if (path === "/api/admin" && request.method === "GET")
+			return isOwner(request, env) ? json({ ok: true }) : json({ error: "not allowed" }, 403);
+
+		if (path === "/api/restore" && request.method === "POST") {
+			const body = await readBody(request, MAX_RESTORE_BYTES);
+			if (body === null) return json({ error: "too large" }, 413);
+			let code: unknown;
+			try {
+				code = (JSON.parse(body) as { code?: unknown }).code;
+			} catch {
+				return json({ error: "bad JSON" }, 400);
+			}
+			const restored = typeof code === "string" ? code.trim().toLowerCase() : "";
+			if (!UUID.test(restored))
+				return json({ error: "That is not a progress code." }, 400);
+			const state = await ctx.exports.Learner.getByName(restored).state();
+			return json(Object.assign({ learner: restored }, state), 200, { "set-cookie": setCookie(restored) });
+		}
+
+		// Learner-scoped routes: mint an anonymous id cookie on first visit.
+		let id = existingId;
 		const extra: Record<string, string> = {};
 		if (!id) {
 			id = crypto.randomUUID();
 			extra["set-cookie"] = setCookie(id);
 		}
 
-		const { success } = await env.API_RATE_LIMITER.limit({ key: id });
-		if (!success) return json({ error: "slow down" }, 429, extra);
-
-		const learner = ctx.exports.Learner.getByName(id);
-		const path = url.pathname;
-		const catalog = ctx.exports.Catalog.getByName("catalog");
-		const entryMatch = path.match(/^\/api\/catalog\/([0-9a-f]+)$/);
-
-		// The shared catalog: outlines only (catalog.ts). Anyone lists and reads it; a learner adds their course's
-		// outline; only the owner removes an entry.
-		if (path === "/api/catalog" && request.method === "GET")
-			return json({ entries: await catalog.list(url.searchParams.get("q") ?? "") }, 200, extra);
 		if (path === "/api/catalog" && request.method === "POST") {
 			const body = await readBody(request, MAX_OUTLINE_BYTES);
 			if (body === null) return json({ error: "too large" }, 413, extra);
@@ -87,42 +158,16 @@ export default {
 			}
 			if (!outline) return json({ error: "bad outline" }, 400, extra);
 			const key = await keyOf(outline.topic);
-			const result = await catalog.publish(key, id, outline);
+			const result = await ctx.exports.Catalog.getByName("catalog").publish(key, id, outline);
 			return result === "ok" ? json({ ok: true, key }, 200, extra) : json({ error: "removed" }, 410, extra);
 		}
-		if (entryMatch && KEY.test(entryMatch[1])) {
-			if (request.method === "GET") {
-				const entry = await catalog.get(entryMatch[1]);
-				return entry ? json(entry, 200, extra) : json({ error: "not found" }, 404, extra);
-			}
-			if (request.method === "DELETE") {
-				if (!isOwner(request, env)) return json({ error: "not allowed" }, 403, extra);
-				await catalog.remove(entryMatch[1]);
-				return json({ ok: true }, 200, extra);
-			}
-		}
-		if (path === "/api/admin" && request.method === "GET")
-			return isOwner(request, env) ? json({ ok: true }, 200, extra) : json({ error: "not allowed" }, 403, extra);
-		const courseMatch = path.match(/^\/api\/courses\/([A-Za-z0-9_-]{8,64})$/);
+
+		const learner = ctx.exports.Learner.getByName(id);
 
 		// The page keeps its learner id beside its local copy, so a browser whose cookies were
 		// cleared (or another device given the progress code) can reattach to the same progress.
 		if (path === "/api/state" && request.method === "GET")
 			return json(Object.assign({ learner: id }, await learner.state()), 200, extra);
-
-		if (path === "/api/restore" && request.method === "POST") {
-			let code: unknown;
-			try {
-				code = ((await request.json()) as { code?: unknown }).code;
-			} catch {
-				return json({ error: "bad JSON" }, 400, extra);
-			}
-			if (typeof code !== "string" || !UUID.test(code.trim().toLowerCase()))
-				return json({ error: "That is not a progress code." }, 400, extra);
-			const restored = code.trim().toLowerCase();
-			const state = await ctx.exports.Learner.getByName(restored).state();
-			return json(Object.assign({ learner: restored }, state), 200, { "set-cookie": setCookie(restored) });
-		}
 
 		if (path === "/api/profile" && request.method === "PUT") {
 			const body = await readBody(request, MAX_PROFILE_BYTES);
@@ -136,10 +181,10 @@ export default {
 			return json({ ok: true }, 200, extra);
 		}
 
-		if (path === "/api/forget" && request.method === "POST") {
+		if (path === "/api/forget" && request.method === "POST")
 			return json({ ok: true, epoch: await learner.forgetEverything() }, 200, extra);
-		}
 
+		const courseMatch = path.match(COURSE_ID);
 		if (courseMatch) {
 			const courseId = courseMatch[1];
 			if (request.method === "GET") {
@@ -175,6 +220,6 @@ export default {
 			}
 		}
 
-		return json({ error: "not found" }, 404, extra);
+		return json({ error: "not found" }, 404);
 	},
 } satisfies ExportedHandler<Env>;

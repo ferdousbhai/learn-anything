@@ -134,7 +134,12 @@ it("shares an outline, merges a topic's learners, and lets only the owner remove
 	// The same topic in other words is the same entry: a second learner counts once, however often they share it.
 	for (let i = 0; i < 2; i++)
 		expect((await write(two, "/api/catalog", "POST", { topic: "linear  algebra.", skills: ["Vectors", "Eigenvalues"], sources: ["https://example.org/eig"] })).status).toBe(200);
-	const listed = await (await SELF.fetch(`${origin}/api/catalog?q=algebra`)).json<{ entries: Record<string, unknown>[] }>();
+	const listedRes = await SELF.fetch(`${origin}/api/catalog?q=algebra`);
+	expect(listedRes.headers.get("set-cookie")).toBeNull();
+	const etag = listedRes.headers.get("etag") ?? "";
+	expect(etag).toMatch(/^W\/"[0-9a-f]{16}"$/);
+	expect((await SELF.fetch(`${origin}/api/catalog?q=algebra`, { headers: { "if-none-match": etag } })).status).toBe(304);
+	const listed = await listedRes.json<{ entries: Record<string, unknown>[] }>();
 	expect(listed.entries).toHaveLength(1);
 	expect(listed.entries[0]).toMatchObject({
 		key,

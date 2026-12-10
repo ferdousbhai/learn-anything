@@ -7,20 +7,22 @@ import { DurableObject } from "cloudflare:workers";
 
 // The page's own bounds: a skill map holds at most 20 skills of 60 characters (skillmap.ts), a topic 200 characters,
 // and URL context reads at most 20 sources (sources.ts).
-export const MAX_SKILLS = 20;
-export const MAX_SOURCES = 20;
+const MAX_SKILLS = 20;
+const MAX_SOURCES = 20;
 
-export type Outline = { topic: string; skills: string[]; sources: string[] };
-export type Entry = Outline & { key: string; learners: number; updatedAt: number };
+type Outline = { topic: string; skills: string[]; sources: string[] };
+type Entry = Outline & { key: string; learners: number; updatedAt: number };
 
 /** The topic as entries are matched: case, spacing and trailing punctuation do not make a second entry. */
-export function normalTopic(topic: string): string {
+function normalTopic(topic: string): string {
 	return topic.toLowerCase().replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "");
 }
 
+const encoder = new TextEncoder();
+
 /** An entry's key: a short hash of its normal topic, safe in a URL. */
 export async function keyOf(topic: string): Promise<string> {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalTopic(topic)));
+	const digest = await crypto.subtle.digest("SHA-256", encoder.encode(normalTopic(topic)));
 	return [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -40,7 +42,18 @@ export function cleanOutline(raw: unknown): Outline | null {
 	return skills.length ? { topic, skills, sources } : null;
 }
 
-export class Catalog extends DurableObject {
+type EntryRow = { key: string; topic: string; skills: string; sources: string; learners: number; updated_at: number };
+
+const toEntry = (r: EntryRow): Entry => ({
+	key: r.key,
+	topic: r.topic,
+	skills: JSON.parse(r.skills),
+	sources: JSON.parse(r.sources),
+	learners: r.learners,
+	updatedAt: r.updated_at,
+});
+
+export class Catalog extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		ctx.blockConcurrencyWhile(async () => {
@@ -53,6 +66,7 @@ export class Catalog extends DurableObject {
 					learners INTEGER NOT NULL DEFAULT 0,
 					updated_at INTEGER NOT NULL
 				);
+				CREATE INDEX IF NOT EXISTS entries_rank ON entries(learners DESC, updated_at DESC);
 				CREATE TABLE IF NOT EXISTS takers (
 					key TEXT NOT NULL,
 					learner TEXT NOT NULL,
@@ -73,7 +87,8 @@ export class Catalog extends DurableObject {
 		if (sql.exec("SELECT 1 FROM removed WHERE key = ?", key).toArray().length) return "removed";
 		const row = sql.exec<{ sources: string }>("SELECT sources FROM entries WHERE key = ?", key).toArray()[0];
 		const had: string[] = row ? JSON.parse(row.sources) : [];
-		const sources = [...had, ...outline.sources.filter((s) => !had.includes(s))].slice(0, MAX_SOURCES);
+		const seen = new Set(had);
+		const sources = [...had, ...outline.sources.filter((s) => !seen.has(s))].slice(0, MAX_SOURCES);
 		if (row) {
 			sql.exec(
 				"UPDATE entries SET skills = ?, sources = ?, updated_at = ? WHERE key = ?",
@@ -100,34 +115,22 @@ export class Catalog extends DurableObject {
 	/** The entries whose topic holds every word of `q`, most taken first. */
 	list(q: string): Entry[] {
 		const words = normalTopic(q).split(" ").filter(Boolean);
-		const where = words.map(() => "lower(topic) LIKE ? ESCAPE '\\'").join(" AND ") || "1";
+		const where = words.length ? `WHERE ${words.map(() => "lower(topic) LIKE ? ESCAPE '\\'").join(" AND ")}` : "";
 		const args = words.map((w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
 		return this.ctx.storage.sql
-			.exec<{ key: string; topic: string; skills: string; sources: string; learners: number; updated_at: number }>(
-				`SELECT * FROM entries WHERE ${where} ORDER BY learners DESC, updated_at DESC`,
+			.exec<EntryRow>(
+				`SELECT key, topic, skills, sources, learners, updated_at FROM entries ${where} ORDER BY learners DESC, updated_at DESC`,
 				...args,
 			)
 			.toArray()
-			.map((r) => ({
-				key: r.key,
-				topic: r.topic,
-				skills: JSON.parse(r.skills),
-				sources: JSON.parse(r.sources),
-				learners: r.learners,
-				updatedAt: r.updated_at,
-			}));
+			.map(toEntry);
 	}
 
 	get(key: string): Entry | null {
 		const r = this.ctx.storage.sql
-			.exec<{ key: string; topic: string; skills: string; sources: string; learners: number; updated_at: number }>(
-				"SELECT * FROM entries WHERE key = ?",
-				key,
-			)
+			.exec<EntryRow>("SELECT key, topic, skills, sources, learners, updated_at FROM entries WHERE key = ?", key)
 			.toArray()[0];
-		return r
-			? { key: r.key, topic: r.topic, skills: JSON.parse(r.skills), sources: JSON.parse(r.sources), learners: r.learners, updatedAt: r.updated_at }
-			: null;
+		return r ? toEntry(r) : null;
 	}
 
 	/** The owner's removal: the entry goes, and its topic is not listed again. */

@@ -9,7 +9,7 @@ export default defineConfig({
 		workersDev: false,
 		previewUrls: false,
 		domains: ["learn.ferdousbhai.com"],
-		observability: { enabled: true, redactQueryString: true },
+		observability: { enabled: true, redactQueryString: true, traces: { enabled: true } },
 		// The page is static; only /api/* reaches the Worker.
 		assets: {
 			notFoundHandling: "single-page-application",

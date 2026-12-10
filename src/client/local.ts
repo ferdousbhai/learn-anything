@@ -1,14 +1,15 @@
 // The browser's own copy of everything (IndexedDB), so progress loads instantly,
 // works offline, and outlives cleared cookies.
-import type { Course, Profile } from "./store.ts";
+import type { Course, CourseSummary, Profile } from "./store.ts";
 
-export type Meta = {
+type Meta = {
 	learner?: string;
 	epoch?: number;
 	profile?: Profile;
 	profileDirty?: boolean;
 	dirty?: string[];
 	pendingDeletes?: string[];
+	summaries?: CourseSummary[];
 };
 
 let db: Promise<IDBDatabase> | null = null;
@@ -39,16 +40,27 @@ async function run<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObject
 export const local = {
 	course: (id: string) => run<Course | undefined>("courses", "readonly", (s) => s.get(id)),
 	courses: () => run<Course[]>("courses", "readonly", (s) => s.getAll()),
+	courseKeys: () => run<string[]>("courses", "readonly", (s) => s.getAllKeys() as IDBRequest<string[]>),
 	putCourse: (c: Course) => run("courses", "readwrite", (s) => s.put(c)),
 	deleteCourse: (id: string) => run("courses", "readwrite", (s) => s.delete(id)),
 	clearCourses: () => run("courses", "readwrite", (s) => s.clear()),
 	async meta(): Promise<Meta> {
 		return (await run<Meta | undefined>("meta", "readonly", (s) => s.get("meta"))) ?? {};
 	},
-	/** Read-modify-write of the meta record. */
+	/** Atomic read-modify-write of the meta record in a single transaction. */
 	async updateMeta(fn: (m: Meta) => void): Promise<void> {
-		const m = await local.meta();
-		fn(m);
-		await run("meta", "readwrite", (s) => s.put(m, "meta"));
+		const tx = (await open()).transaction("meta", "readwrite");
+		const store = tx.objectStore("meta");
+		return new Promise((resolve, reject) => {
+			const req = store.get("meta");
+			req.onsuccess = () => {
+				const m: Meta = (req.result as Meta | undefined) ?? {};
+				fn(m);
+				store.put(m, "meta");
+			};
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => reject(tx.error);
+			tx.onabort = () => reject(tx.error);
+		});
 	},
 };

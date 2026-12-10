@@ -12,5 +12,5 @@
 		"verbatimModuleSyntax": true,
 		"skipLibCheck": true
 	},
-	"include": ["src/client", "test/skillmap.test.ts"]
+	"include": ["src/client", "test/skillmap.test.ts", "test/sources.test.ts"]
 }

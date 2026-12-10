@@ -35,8 +35,8 @@ await page.click("button.send");
 await page.waitForSelector(".msg.offline");
 r.xpWhileOffline = await page.textContent(".stat.xp");
 await page.goto(BASE);
-await page.waitForSelector(".course-card");
-r.offlineHome = await page.textContent(".course-name");
+await page.waitForSelector("a.course-card");
+r.offlineHome = await page.textContent("a.course-card .course-name");
 await page.goto(courseUrl);
 await page.waitForSelector(".msg.offline");
 
@@ -50,7 +50,7 @@ await page.waitForTimeout(1500);
 const code = (await ctx.cookies()).find((c) => c.name === "la_learner")?.value;
 await ctx.clearCookies();
 await page.goto(BASE);
-await page.waitForSelector(".course-card");
+await page.waitForSelector("a.course-card");
 await page.waitForTimeout(1500);
 r.reattached = !!code && (await ctx.cookies()).find((c) => c.name === "la_learner")?.value === code;
 
@@ -60,13 +60,13 @@ const p2 = await ctx2.newPage();
 watch(p2);
 await p2.goto(BASE);
 await p2.waitForSelector("h1");
-r.freshCards = await p2.locator(".course-card").count();
+r.freshCards = await p2.locator("a.course-card").count();
 await p2.click("button[aria-label=Settings]");
 await p2.fill(".codebox input", code);
 await p2.click(".codebox button:has-text('Restore')");
-await p2.waitForSelector(".course-card", { timeout: 10000 });
-r.restoredCards = await p2.locator(".course-card").count();
-await p2.click(".course-card");
+await p2.waitForSelector("a.course-card", { timeout: 10000 });
+r.restoredCards = await p2.locator("a.course-card").count();
+await p2.click("a.course-card");
 await p2.waitForFunction(() => document.querySelectorAll(".msg.tutor").length === 2);
 r.restoredMessages = await p2.locator(".msg").count();
 
@@ -78,7 +78,7 @@ await page.reload();
 await page.waitForTimeout(2500);
 await page.reload();
 await page.waitForSelector("h1");
-r.firstBrowserCardsAfterDelete = await page.locator(".course-card").count();
+r.firstBrowserCardsAfterDelete = await page.locator("a.course-card").count();
 r.errors = errors;
 await browser.close();
 

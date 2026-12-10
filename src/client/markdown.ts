@@ -2,6 +2,14 @@
 // so model output cannot inject markup or script.
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*|_[^_\n]+_)|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))/;
+const FENCE_RE = /^\s*(```|~~~)\s*([\w+-]*)\s*$/;
+const HEADING_RE = /^(#{1,4})\s+(.*)$/;
+const LIST_RE = /^\s*([-*+]|\d+[.)])\s+/;
+const ORDERED_RE = /^\s*(\d+)[.)]\s+/;
+const CONT_RE = /^\s{2,}\S/;
+const QUOTE_RE = /^\s*>\s?/;
+const HR_RE = /^\s*(---|\*\*\*)\s*$/;
+const PARA_STOP_RE = /^\s*(```|~~~|#{1,4}\s|[-*+]\s|\d+[.)]\s|>)/;
 
 function inline(text: string, into: HTMLElement): void {
 	let rest = text;
@@ -26,13 +34,12 @@ function inline(text: string, into: HTMLElement): void {
 			inline(token.slice(1, -1), i);
 			into.append(i);
 		} else {
-			const label = token.slice(1, token.indexOf("]("));
-			const href = token.slice(token.indexOf("](") + 2, -1);
+			const split = token.indexOf("](");
 			const a = document.createElement("a");
-			a.href = href;
+			a.href = token.slice(split + 2, -1);
 			a.target = "_blank";
 			a.rel = "noopener noreferrer";
-			a.textContent = label;
+			a.textContent = token.slice(1, split);
 			into.append(a);
 		}
 		rest = rest.slice(m.index + token.length);
@@ -45,7 +52,7 @@ export function renderMarkdown(source: string): DocumentFragment {
 	let i = 0;
 	while (i < lines.length) {
 		const line = lines[i];
-		const fence = line.match(/^\s*(```|~~~)\s*([\w+-]*)\s*$/);
+		const fence = line.match(FENCE_RE);
 		if (fence) {
 			const body: string[] = [];
 			i++;
@@ -58,7 +65,7 @@ export function renderMarkdown(source: string): DocumentFragment {
 			out.append(pre);
 			continue;
 		}
-		const heading = line.match(/^(#{1,4})\s+(.*)$/);
+		const heading = line.match(HEADING_RE);
 		if (heading) {
 			const h = document.createElement(`h${Math.min(heading[1].length + 2, 6)}`);
 			inline(heading[2], h);
@@ -66,32 +73,30 @@ export function renderMarkdown(source: string): DocumentFragment {
 			i++;
 			continue;
 		}
-		if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
-			const ordered = /^\s*\d+[.)]\s+/.test(line);
+		if (LIST_RE.test(line)) {
+			const ordered = line.match(ORDERED_RE);
 			const list = document.createElement(ordered ? "ol" : "ul");
-			const start = line.match(/^\s*(\d+)[.)]/);
-			if (ordered && start && start[1] !== "1") (list as HTMLOListElement).start = Number(start[1]);
-			while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
+			if (ordered && ordered[1] !== "1") (list as HTMLOListElement).start = Number(ordered[1]);
+			while (i < lines.length && LIST_RE.test(lines[i])) {
 				const li = document.createElement("li");
-				let text = lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, "");
+				let text = lines[i].replace(LIST_RE, "");
 				i++;
-				while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]))
-					text += " " + lines[i++].trim();
+				while (i < lines.length && CONT_RE.test(lines[i]) && !LIST_RE.test(lines[i])) text += " " + lines[i++].trim();
 				inline(text, li);
 				list.append(li);
 			}
 			out.append(list);
 			continue;
 		}
-		if (/^\s*>\s?/.test(line)) {
+		if (QUOTE_RE.test(line)) {
 			const q = document.createElement("blockquote");
 			const body: string[] = [];
-			while (i < lines.length && /^\s*>\s?/.test(lines[i])) body.push(lines[i++].replace(/^\s*>\s?/, ""));
+			while (i < lines.length && QUOTE_RE.test(lines[i])) body.push(lines[i++].replace(QUOTE_RE, ""));
 			inline(body.join(" "), q);
 			out.append(q);
 			continue;
 		}
-		if (/^\s*(---|\*\*\*)\s*$/.test(line)) {
+		if (HR_RE.test(line)) {
 			out.append(document.createElement("hr"));
 			i++;
 			continue;
@@ -101,12 +106,7 @@ export function renderMarkdown(source: string): DocumentFragment {
 			continue;
 		}
 		const para: string[] = [];
-		while (
-			i < lines.length &&
-			lines[i].trim() &&
-			!/^\s*(```|~~~|#{1,4}\s|[-*+]\s|\d+[.)]\s|>)/.test(lines[i])
-		)
-			para.push(lines[i++]);
+		while (i < lines.length && lines[i].trim() && !PARA_STOP_RE.test(lines[i])) para.push(lines[i++]);
 		const p = document.createElement("p");
 		para.forEach((text, n) => {
 			if (n) p.append(document.createElement("br"));

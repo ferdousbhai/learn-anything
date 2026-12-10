@@ -1,5 +1,5 @@
-export type Skill = { name: string; level: number; focus: boolean };
-export type Phase = "diagnostic" | "learning" | "assessment" | "complete";
+type Skill = { name: string; level: number; focus: boolean };
+type Phase = "diagnostic" | "learning" | "assessment" | "complete";
 export type SkillMap = { topic: string; phase: Phase; target: number; skills: Skill[] };
 
 const BLOCK = /```skillmap\s*\n([\s\S]*?)```/g;

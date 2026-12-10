@@ -2,7 +2,7 @@
 // it teaches comes from them and not from the model's memory. The tutor proposes them in a fenced `sources` block
 // (tutor-prompt.md); the learner adds and removes them; Gemini says which it could read.
 
-export type SourceStatus = "unread" | "read" | "failed";
+type SourceStatus = "unread" | "read" | "failed";
 export type Source = { url: string; status: SourceStatus; by: "tutor" | "learner" };
 
 /** Google's limit: URL context reads at most 20 URLs a request, and every source is sent each turn. */

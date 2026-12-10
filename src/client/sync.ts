@@ -31,7 +31,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 	return res.json() as Promise<T>;
 }
 
-export const summaryOf = (c: Course): CourseSummary => ({
+const summaryOf = (c: Course): CourseSummary => ({
 	id: c.id,
 	topic: c.topic,
 	progress: c.progress,
@@ -40,10 +40,20 @@ export const summaryOf = (c: Course): CourseSummary => ({
 
 const byRecent = (a: CourseSummary, b: CourseSummary) => b.updatedAt - a.updatedAt;
 
+const upsertSummary = (list: CourseSummary[] | undefined, item: CourseSummary): CourseSummary[] =>
+	[item, ...(list ?? []).filter((x) => x.id !== item.id)].sort(byRecent);
+
 /** What is on this device right now, without touching the network. */
 export async function loadLocal(): Promise<{ profile: Profile; courses: CourseSummary[] }> {
-	const [meta, all] = await Promise.all([local.meta(), local.courses()]);
-	return { profile: settle(meta.profile ?? freshProfile()), courses: all.map(summaryOf).sort(byRecent) };
+	const meta = await local.meta();
+	let courses: CourseSummary[];
+	if (meta.summaries) {
+		courses = [...meta.summaries].sort(byRecent);
+	} else {
+		courses = (await local.courses()).map(summaryOf).sort(byRecent);
+		if (courses.length) void local.updateMeta((m) => (m.summaries ??= courses));
+	}
+	return { profile: settle(meta.profile ?? freshProfile()), courses };
 }
 
 export async function loadCourse(id: string): Promise<Course | null> {
@@ -52,6 +62,9 @@ export async function loadCourse(id: string): Promise<Course | null> {
 	try {
 		const theirs = await call<Course>(`/api/courses/${id}`);
 		await local.putCourse(theirs);
+		void local.updateMeta((m) => {
+			if (m.summaries) m.summaries = upsertSummary(m.summaries, summaryOf(theirs));
+		});
 		return theirs;
 	} catch {
 		return null;
@@ -60,8 +73,10 @@ export async function loadCourse(id: string): Promise<Course | null> {
 
 export async function saveCourse(c: Course): Promise<void> {
 	await local.putCourse(c);
+	const summary = summaryOf(c);
 	await local.updateMeta((m) => {
 		m.dirty = [...new Set([...(m.dirty ?? []), c.id])];
+		m.summaries = upsertSummary(m.summaries, summary);
 	});
 	void flush();
 }
@@ -80,6 +95,7 @@ export async function deleteCourse(id: string): Promise<void> {
 	await local.updateMeta((m) => {
 		m.dirty = (m.dirty ?? []).filter((x) => x !== id);
 		m.pendingDeletes = [...new Set([...(m.pendingDeletes ?? []), id])];
+		if (m.summaries) m.summaries = m.summaries.filter((x) => x.id !== id);
 	});
 	void flush();
 }
@@ -89,42 +105,57 @@ export async function progressCode(): Promise<string | undefined> {
 }
 
 let flushing: Promise<void> | null = null;
+let flushAgain = false;
 
 /** Sends queued changes to the server. Safe to call often. */
 export function flush(): Promise<void> {
 	if (!navigator.onLine) return Promise.resolve();
-	flushing ??= (async () => {
+	if (flushing) {
+		flushAgain = true;
+		return flushing;
+	}
+	flushing = (async () => {
 		try {
-			const meta = await local.meta();
-			if (!meta.learner) return; // not attached yet; refresh() attaches first
-			for (const id of meta.pendingDeletes ?? []) {
-				await call(`/api/courses/${id}`, { method: "DELETE" });
-				await local.updateMeta((m) => {
-					m.pendingDeletes = (m.pendingDeletes ?? []).filter((x) => x !== id);
-				});
-			}
-			for (const id of meta.dirty ?? []) {
-				const c = await local.course(id);
-				try {
-					if (c) await call(`/api/courses/${id}`, { method: "PUT", body: JSON.stringify(c) });
-				} catch (e) {
-					if (!(e instanceof SyncError && e.status === 410)) throw e;
-					await local.deleteCourse(id); // deleted on another device
+			do {
+				flushAgain = false;
+				const meta = await local.meta();
+				if (!meta.learner) continue; // not attached yet; refresh() attaches first
+				for (const id of meta.pendingDeletes ?? []) {
+					await call(`/api/courses/${id}`, { method: "DELETE" });
+					await local.updateMeta((m) => {
+						m.pendingDeletes = (m.pendingDeletes ?? []).filter((x) => x !== id);
+					});
 				}
-				await local.updateMeta((m) => {
-					// Only clear the flag if nothing newer was saved meanwhile.
-					if (c && m.dirty?.includes(id)) m.dirty = m.dirty.filter((x) => x !== id);
-				});
-			}
-			if (meta.profileDirty && meta.profile) {
-				await call("/api/profile", { method: "PUT", body: JSON.stringify(meta.profile) });
-				await local.updateMeta((m) => {
-					if (m.profile?.updatedAt === meta.profile?.updatedAt) m.profileDirty = false;
-				});
-			}
+				for (const id of meta.dirty ?? []) {
+					const c = await local.course(id);
+					let deletedRemotely = false;
+					try {
+						if (c) await call(`/api/courses/${id}`, { method: "PUT", body: JSON.stringify(c) });
+					} catch (e) {
+						if (!(e instanceof SyncError && e.status === 410)) throw e;
+						deletedRemotely = true;
+						await local.deleteCourse(id); // deleted on another device
+					}
+					await local.updateMeta((m) => {
+						// Only clear the flag if nothing newer was saved meanwhile.
+						const latest = m.summaries?.find((x) => x.id === id)?.updatedAt;
+						if (!c || deletedRemotely || latest === undefined || latest === c.updatedAt) {
+							m.dirty = (m.dirty ?? []).filter((x) => x !== id);
+						}
+						if (deletedRemotely && m.summaries) m.summaries = m.summaries.filter((x) => x.id !== id);
+					});
+				}
+				if (meta.profileDirty && meta.profile) {
+					await call("/api/profile", { method: "PUT", body: JSON.stringify(meta.profile) });
+					await local.updateMeta((m) => {
+						if (m.profile?.updatedAt === meta.profile?.updatedAt) m.profileDirty = false;
+					});
+				}
+			} while (flushAgain);
 		} catch {
 			// Offline or the server refused; the queue stays and is retried later.
 		} finally {
+			flushAgain = false;
 			flushing = null;
 		}
 	})();
@@ -160,46 +191,71 @@ async function merge(state: ServerState): Promise<boolean> {
 	const meta = await local.meta();
 
 	// "Delete all my progress" on another device.
-	if (meta.learner === state.learner && (meta.epoch ?? 0) < state.epoch) {
+	const wiped = meta.learner === state.learner && (meta.epoch ?? 0) < state.epoch;
+	if (wiped) {
 		await local.clearCourses();
-		await local.updateMeta((m) => {
+		changed = true;
+	}
+	await local.updateMeta((m) => {
+		if (wiped) {
 			m.profile = undefined;
 			m.profileDirty = false;
 			m.dirty = [];
 			m.pendingDeletes = [];
-		});
-		changed = true;
-	}
-	await local.updateMeta((m) => {
+			m.summaries = [];
+		}
 		m.learner = state.learner;
 		m.epoch = state.epoch;
 	});
 
-	for (const id of state.deleted) {
-		if (await local.course(id)) {
-			await local.deleteCourse(id);
-			changed = true;
-		}
+	const localKeys = new Set(await local.courseKeys());
+	const toDelete = state.deleted.filter((id) => localKeys.has(id));
+	if (toDelete.length) {
+		await Promise.all(toDelete.map((id) => local.deleteCourse(id)));
+		for (const id of toDelete) localKeys.delete(id);
+		changed = true;
 	}
+
 	const gone = new Set(state.deleted);
 	const after = await local.meta();
 	const dirty = new Set(after.dirty ?? []);
 	const server = new Map(state.courses.map((c) => [c.id, c]));
 
+	// Check local timestamps using cached summaries when available to avoid reading full courses.
+	const localTimes = after.summaries ? new Map(after.summaries.map((c) => [c.id, c.updatedAt])) : null;
+	const needFetch: string[] = [];
 	for (const summary of state.courses) {
-		const mine = await local.course(summary.id);
-		if (mine && (dirty.has(summary.id) || mine.updatedAt >= summary.updatedAt)) continue;
-		try {
-			await local.putCourse(await call<Course>(`/api/courses/${summary.id}`));
-			changed = true;
-		} catch {
-			// Fetched next time.
-		}
+		if (dirty.has(summary.id)) continue;
+		const localUpdated = localTimes ? localTimes.get(summary.id) : (await local.course(summary.id))?.updatedAt;
+		if (localUpdated !== undefined && localUpdated >= summary.updatedAt) continue;
+		needFetch.push(summary.id);
 	}
-	const unsent = (await local.courses()).filter((c) => !server.has(c.id) && !gone.has(c.id)).map((c) => c.id);
+
+	const downloaded: CourseSummary[] = [];
+	if (needFetch.length) {
+		await Promise.all(
+			needFetch.map(async (id) => {
+				try {
+					const course = await call<Course>(`/api/courses/${id}`);
+					await local.putCourse(course);
+					localKeys.add(course.id);
+					downloaded.push(summaryOf(course));
+					changed = true;
+				} catch {
+					// Fetched next time.
+				}
+			}),
+		);
+	}
+
+	const unsent = [...localKeys].filter((id) => !server.has(id) && !gone.has(id));
+	const baseSummaries = after.summaries ?? (await local.courses()).map(summaryOf);
 
 	await local.updateMeta((m) => {
 		m.dirty = [...new Set([...(m.dirty ?? []).filter((id) => !gone.has(id)), ...unsent])];
+		let nextSummaries = (m.summaries ?? baseSummaries).filter((c) => !gone.has(c.id));
+		for (const item of downloaded) nextSummaries = upsertSummary(nextSummaries, item);
+		m.summaries = nextSummaries.sort(byRecent);
 		const theirs = state.profile;
 		const mine = m.profile;
 		if (theirs && (!mine || (theirs.updatedAt ?? 0) > (mine.updatedAt ?? 0)) && !m.profileDirty) {
@@ -236,6 +292,7 @@ export async function forgetAll(): Promise<void> {
 		m.profileDirty = false;
 		m.dirty = [];
 		m.pendingDeletes = [];
+		m.summaries = [];
 		m.epoch = epoch;
 	});
 }

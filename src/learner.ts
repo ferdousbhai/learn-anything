@@ -12,7 +12,7 @@ type CourseSummary = {
 	updatedAt: number;
 };
 
-export class Learner extends DurableObject {
+export class Learner extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		ctx.blockConcurrencyWhile(async () => this.migrate());
@@ -68,14 +68,15 @@ export class Learner extends DurableObject {
 	}
 
 	saveCourse(id: string, topic: string, progress: number, updatedAt: number, data: string): "ok" | "full" | "deleted" {
+		const sql = this.ctx.storage.sql;
 		// A delete on any device wins over a stale copy uploaded later.
-		if (this.ctx.storage.sql.exec("SELECT 1 FROM deleted WHERE id = ?", id).toArray().length) return "deleted";
-		const exists = this.ctx.storage.sql.exec("SELECT 1 FROM courses WHERE id = ?", id).toArray().length > 0;
+		if (sql.exec("SELECT 1 FROM deleted WHERE id = ?", id).toArray().length) return "deleted";
+		const exists = sql.exec("SELECT 1 FROM courses WHERE id = ?", id).toArray().length > 0;
 		if (!exists) {
-			const count = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM courses").one().n;
+			const count = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM courses").one().n;
 			if (count >= MAX_COURSES) return "full";
 		}
-		this.ctx.storage.sql.exec(
+		sql.exec(
 			`INSERT INTO courses (id, topic, progress, updated_at, data) VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET topic = excluded.topic, progress = excluded.progress,
 			   updated_at = excluded.updated_at, data = excluded.data`,

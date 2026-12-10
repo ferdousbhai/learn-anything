@@ -10,14 +10,3 @@ overrides:
 allowBuilds:
   esbuild: true
   workerd: true
-
-# pnpm holds back releases younger than a day. These came out on
-# 2026-12-08 (UTC); drop the list from 2026-12-10 (UTC).
-minimumReleaseAgeExclude:
-  - "@cloudflare/build-output-utils@1.0.0"
-  - "@cloudflare/config@1.0.0"
-  - "@cloudflare/runtime-types@1.0.1"
-  - "@cloudflare/vite-plugin@2.0.1"
-  - "@cloudflare/vitest-plugin@1.11.1"
-  - cf@1.0.0
-  - miniflare@5.20261207.1

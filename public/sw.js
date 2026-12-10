@@ -1,6 +1,7 @@
 // Keeps the page itself available offline. Progress lives in IndexedDB (see
 // src/client/local.ts); this worker caches only the app shell, never /api/* or Google.
 const CACHE = "learn-anything-shell-v2";
+const PRECACHE = [];
 const SHELL = "/";
 
 // A missing asset falls back to the HTML page with status 200; never cache that as a script.
@@ -17,7 +18,7 @@ async function storeShell(response) {
 	const cache = await caches.open(CACHE);
 	const html = await response.clone().text();
 	await cache.put(SHELL, response);
-	const keep = new Set([...assetsIn(html), "/favicon.svg"].map((p) => new URL(p, location.origin).href));
+	const keep = new Set([...PRECACHE, ...assetsIn(html), "/favicon.svg"].map((p) => new URL(p, location.origin).href));
 	await Promise.all(
 		[...keep].map(async (url) => {
 			if (!(await cache.match(url, { ignoreVary: true }))) await addAsset(cache, url);

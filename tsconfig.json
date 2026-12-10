@@ -19,6 +19,7 @@
 	"include": [
 		"src/index.ts",
 		"src/learner.ts",
+		"src/catalog.ts",
 		"test/api.test.ts",
 		"cloudflare.config.ts",
 		".cloudflare/types"

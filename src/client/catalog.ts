@@ -14,10 +14,6 @@ export async function list(q = ""): Promise<Entry[]> {
 	return (await call<{ entries: Entry[] }>(`/api/catalog?q=${encodeURIComponent(q)}`)).entries;
 }
 
-export async function get(key: string): Promise<Entry> {
-	return call<Entry>(`/api/catalog/${encodeURIComponent(key)}`);
-}
-
 /** A course's outline, as it is shared: nothing of the conversation. Null until the tutor has drawn a skill map. */
 export function outlineOf(c: Course): { topic: string; skills: string[]; sources: string[] } | null {
 	if (!c.map?.skills.length) return null;

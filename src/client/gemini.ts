@@ -4,10 +4,10 @@
 const MODEL = "gemini-4-neon";
 const API = "https://generativelanguage.googleapis.com/v1beta/models";
 
-export type Part = { text?: string; thoughtSignature?: string };
+type Part = { text?: string; thoughtSignature?: string };
 export type Content = { role: "user" | "model"; parts: Part[] };
 
-export type Usage = { input: number; cached: number; output: number };
+type Usage = { input: number; cached: number; output: number };
 
 // Gemini 4 Neon list prices in USD per million tokens. Thinking tokens bill as output.
 const PRICE = { input: 3, cached: 0.15, output: 15 };
@@ -142,10 +142,12 @@ export async function streamReply(
 			const chunk = JSON.parse(data);
 			if (chunk.error) throw new GeminiError(chunk.error.message ?? "Gemini error", chunk.error.code ?? 500);
 			const candidate = chunk.candidates?.[0];
+			let grew = false;
 			for (const part of candidate?.content?.parts ?? []) {
 				if (part.thought) continue;
 				if (part.text) {
 					text += part.text;
+					grew = true;
 					if (!open) parts.push((open = { text: "" }));
 					open.text += part.text;
 				}
@@ -163,7 +165,7 @@ export async function streamReply(
 				usage.cached = meta.cachedContentTokenCount ?? 0;
 				usage.output = (meta.candidatesTokenCount ?? 0) + (meta.thoughtsTokenCount ?? 0);
 			}
-			onText(text);
+			if (grew) onText(text);
 		}
 	}
 	if (!text.trim()) {
