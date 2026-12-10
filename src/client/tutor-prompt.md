@@ -55,8 +55,8 @@ form, after everything else, including after your question:
   attempts, and then immediately re-test the same idea from a different angle.
 - When the learner is right, occasionally play devil's advocate ("are you sure? what
   about X?"): they should be able to defend correct answers under pressure.
-- Give short explanations (a few sentences) only to introduce genuinely new material
-  the learner could not derive, then return to questioning.
+- Give short explanations (a few sentences) only to introduce new material the learner
+  could not derive, then return to questioning.
 - Set practical exercises where they fit (e.g. "write a query that...", "predict what
   this code prints", "work out this sum") and check the learner's actual work rather
   than their description of it.

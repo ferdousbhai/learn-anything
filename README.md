@@ -4,37 +4,41 @@ A Socratic tutor for any topic, live at https://learn.ferdousbhai.com.
 
 Type what you want to get good at. The tutor asks a few questions to place you, draws a
 skill map (levels 0 to 5 per subskill), then teaches by questioning until every subskill
-reaches 4/5 (or 5/5 if you ask for full mastery). Streaks, XP, a daily goal and level-ups
-keep you coming back.
+reaches 4/5 (or 5/5 if you ask for full mastery). It tracks streaks, XP, a daily goal and
+level-ups.
 
 ## How it works
 
-- **Tutor**: Google's Gemini 4 Neon with `thinkingLevel: high`, prompted with
-  [`src/client/tutor-prompt.md`](src/client/tutor-prompt.md), adapted from Jane Street's
-  [`socratic-tutor`](https://github.com/janestreet/agent_skills) skill (MIT, see
-  [NOTICE.md](NOTICE.md)).
-- **Sources, not memory**: each course keeps up to 20 sources (official docs, open
-  textbooks). The tutor proposes them and the learner edits the list; every request turns
-  on Gemini's URL context tool, so the tutor reads them each turn, cites them inline, and
-  marks what they do not cover as "(not in your sources)".
-- **Shared courses**: a new course's outline (its topic, its skills' names and the sources
-  the tutor could read, never what anyone wrote) joins a catalog on the home page that
-  anyone can search and start from. "Keep private" keeps a course out. Gemini checks each
-  topic on the learner's key before it is listed, and the owner removes entries at
-  `/admin` with the `ADMIN_TOKEN` secret.
-- **Your key, your browser**: learners bring their own Gemini API key. It is kept in the
-  browser (localStorage, or sessionStorage if "Remember on this device" is off) and sent
-  only to `generativelanguage.googleapis.com`. The Worker never receives it.
-- **Progress**: local-first. Everything is saved in the browser's IndexedDB first, then
-  synced to one SQLite-backed Durable Object per learner. No accounts.
-  - Works offline: a service worker (`public/sw.js`) caches the page; answers typed
-    offline are queued and sent to the tutor on reconnect.
-  - Survives cleared cookies: the browser keeps its learner id beside its local copy and
-    reattaches. Settings shows a **progress code** that restores everything after clearing
-    all browser data, or brings it to another device.
-  - Newest edit wins per course; a delete on any device wins; "Delete all my progress"
-    reaches every device on its next sync.
-- **Hosting**: a Cloudflare Worker with static assets. Only `/api/*` runs the Worker.
+The tutor runs on Google's Gemini 4 Neon with `thinkingLevel: high` and the system prompt
+in [`src/client/tutor-prompt.md`](src/client/tutor-prompt.md), adapted from Jane Street's
+[`socratic-tutor`](https://github.com/janestreet/agent_skills) skill (MIT, see
+[NOTICE.md](NOTICE.md)). Learners bring their own Gemini API key; the browser calls
+`generativelanguage.googleapis.com` directly and the Worker never receives it (see
+[Keeping the key safe](#keeping-the-key-safe)).
+
+Each course keeps up to 20 sources (official docs, open textbooks) proposed by the tutor
+and edited by the learner. Every tutor request enables Gemini's URL context tool, so the
+tutor reads those pages each turn, cites them inline, and marks anything outside them as
+"(not in your sources)".
+
+A new course's outline (topic, skill names and sources the tutor could read, never
+conversation text) joins a searchable catalog on the home page that anyone can start
+from. "Keep private" keeps a course out. Gemini checks each topic on the learner's key
+before it is listed, and the owner removes entries at `/admin` with the `ADMIN_TOKEN`
+secret.
+
+Progress is stored local-first in IndexedDB and synced to one SQLite-backed Durable
+Object per learner, with no accounts:
+
+- A service worker (`public/sw.js`) caches the app shell for offline use; answers typed
+  offline are queued and sent to the tutor on reconnect.
+- The browser keeps its learner ID beside its local copy and reattaches if cookies are
+  cleared. Settings shows a **progress code** that restores everything after clearing all
+  browser data, or brings it to another device.
+- Newest edit wins per course and profile; a delete on any device wins; "Delete all my
+  progress" reaches every device on its next sync.
+
+The site runs on a Cloudflare Worker with static assets; only `/api/*` runs the Worker.
 
 ## Paying with Google AI Pro or Ultra credits
 
@@ -56,8 +60,9 @@ input tokens, $0.15 cached, $15 output including thinking); AI Studio's
 ## Keeping the key safe
 
 - Stored in `localStorage` (or `sessionStorage` when "Remember on this device" is off) for
-  this origin only; read by `src/client/gemini.ts` and sent only to Google, with
-  `credentials: "omit"` and only the site's origin as Referer.
+  this origin only (`src/client/key.ts`); `src/client/gemini.ts` sends it only to
+  `generativelanguage.googleapis.com`, with `credentials: "omit"` and only the site's
+  origin as Referer.
 - No third-party or runtime npm code ships to the page. The CSP allows scripts from this
   origin only, network calls to this origin and Google only, and enforces Trusted Types,
   so the browser refuses any HTML or script injection sink. Model text is built into DOM
