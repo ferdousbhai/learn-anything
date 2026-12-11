@@ -1,5 +1,10 @@
 # Learn Anything
 
+> **Retired on 2026-12-11.** Learn Anything is no longer developed and `learn.ferdousbhai.com`
+> has been taken down. Use Gemini or Antigravity with Jane Street's
+> [`socratic-tutor`](https://github.com/janestreet/agent_skills) skill directly instead; it
+> does the same job without a separate web app. The code stays here as history.
+
 A Socratic tutor for any topic, live at https://learn.ferdousbhai.com.
 
 Type what you want to get good at. The tutor asks a few questions to place you, draws a
